@@ -1,3 +1,9 @@
+import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import type { BirthdayItem } from '../../../types';
+import { BirthdaysSlide } from '../../slides/BirthdaysSlide';
+import { getEffectiveCategoryConfig } from '../../../utils/themeUtils';
+import { safeExportPosterToDataUrl } from '../../../utils/posterExporter';
 import { clubCalendarDate } from '../../../utils/clubTime';
 // ExcelTab — onglet « excel » de l'AdminPanel.
 // Extrait automatiquement lors du découpage de AdminPanel.tsx : aucune logique modifiée.
@@ -56,8 +62,80 @@ export function ExcelTab(props: ExcelTabProps) {
     visualTemplates,
   } = props;
 
+  const exportRef = useRef<HTMLDivElement>(null);
+  const exportingRef = useRef(false);
+  const [exportPage, setExportPage] = useState<BirthdayItem[] | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState('');
+  // AdminPanel passes the complete membership array by reference only in "Afficher tous" mode.
+  const showingAllMembers = birthdays === allMembersPool;
+  const birthdayDesign = getEffectiveCategoryConfig('birthdays', visualTemplates, clubSettings);
+
+  const downloadBirthdays = async () => {
+    if (exportingRef.current || showingAllMembers || !birthdays.length) return;
+    exportingRef.current = true;
+    setExporting(true);
+    setExportError('');
+    try {
+      const selected: BirthdayItem[] = [...birthdays];
+      const week = getWeekBounds(clubCalendarDate(), birthdayWeekOffset);
+      const pageSize = 6;
+      const pages = Math.ceil(selected.length / pageSize);
+      const images: string[] = [];
+      for (let page = 0; page < pages; page++) {
+        flushSync(() => setExportPage(selected.slice(page * pageSize, (page + 1) * pageSize)));
+        const node = exportRef.current;
+        if (!node) throw new Error('Le visuel n’est plus disponible.');
+        // Keep the original birthday layout, but remove the viewport-dependent scroll limit.
+        const list = Array.from(node.querySelectorAll<HTMLElement>('div')).find(el => el.classList.contains('max-h-[62vh]'));
+        if (list) {
+          list.style.maxHeight = 'none';
+          list.style.overflow = 'visible';
+        }
+        await document.fonts.ready;
+        const deadline = Date.now() + 10000;
+        while (Array.from(node.querySelectorAll('video')).some(video => video.readyState < 2)) {
+          if (Date.now() > deadline) throw new Error('Une vidéo du modèle ne peut pas être chargée.');
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        await Promise.all(Array.from(node.querySelectorAll('img')).map(img => img.decode()));
+        await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+        images.push(await safeExportPosterToDataUrl(node, '16:9'));
+      }
+      images.forEach((url, page) => {
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = `anniversaires-semaine-${week.weekNumber}${pages > 1 ? `-page-${page + 1}` : ''}.png`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+      });
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : 'Impossible de télécharger le visuel.');
+    } finally {
+      setExportPage(null);
+      setExporting(false);
+      exportingRef.current = false;
+    }
+  };
+
   return (
             <div className="space-y-6">
+              {exportPage && (
+                <div aria-hidden="true" style={{ position: 'fixed', left: -100000, top: 0, pointerEvents: 'none' }}>
+                  <div ref={exportRef} style={{ width: 1920, height: 1080, overflow: 'hidden', position: 'relative' }}>
+                    <BirthdaysSlide
+                      birthdays={exportPage}
+                      clubSettings={clubSettings}
+                      backgroundUrl={birthdayDesign.backgroundUrl}
+                      theme={birthdayDesign.theme}
+                      mascot={birthdayDesign.mascot}
+                      layer3={birthdayDesign.layer3}
+                      layer4={birthdayDesign.layer4}
+                    />
+                  </div>
+                </div>
+              )}
               {/* Barre de sous-onglets : Licenciés vs Studio Calques */}
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800">
                 <div className="flex items-center gap-2">
@@ -400,8 +478,18 @@ export function ExcelTab(props: ExcelTabProps) {
                       (Affichage : Prénom + Catégorie)
                     </span>
                   </h4>
-
+                  <button
+                    type="button"
+                    onClick={downloadBirthdays}
+                    disabled={exporting || showingAllMembers || !birthdays.length}
+                    title={showingAllMembers ? 'Sélectionnez une semaine pour télécharger son visuel' : 'Télécharger le visuel PNG de la semaine'}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl bg-pink-600 hover:bg-pink-500 text-white text-xs font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    {exporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                    {exporting ? 'Création du visuel…' : 'Télécharger le visuel (PNG)'}
+                  </button>
                 </div>
+                {exportError && <p role="alert" className="text-sm text-red-300">{exportError}</p>}
 
                 {birthdays.length === 0 ? (
                   <div className="p-8 rounded-3xl bg-slate-950 border border-slate-800 text-center text-slate-400 space-y-2">
