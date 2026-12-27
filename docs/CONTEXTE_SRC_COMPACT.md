@@ -1,4 +1,7 @@
 # SRC TV — contexte compact (25/11/2026)
+
+> **2026-12-27** : `ffbb-api.desimone.fr` est privé et n'est plus utilisé. FFBB = lecture directe de `api.ffbb.com` uniquement, pause progressive après échec. Les mentions « Desimone », « repli REST » ou « parallèle » ci-dessous sont historiques.
+
 Référence conversationnelle propre à SRC Basket La Clayette, en complément de `AGENTS.md`, `README.md` et `docs/CONTEXTE_IA.md`. Ne prime pas sur le code; ne contient ni secret ni donnée personnelle. État GitHub vérifié au 25/11/2026; état de production non vérifié.
 
 ## But / stack
