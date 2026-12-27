@@ -51,23 +51,22 @@ Un fichier `.env` n'est jamais destiné à GitHub. Masquer l'adresse d'un site d
 
 ## FFBB et services facultatifs
 
-La synchronisation côté serveur (Cloudflare et serveur local) utilise en priorité
-l'API mobile `api.ffbb.com`, suivant la méthode documentée par
-[FFBB Data Client v2.4.42](https://github.com/nickdesi/ffbb-data-client/releases/tag/v2.4.42).
-L'adaptateur TypeScript récupère les jetons publics à chaque synchronisation via
-`/items/configuration` et consulte les poules de tous les engagements du club,
-y compris les phases suivantes. Aucun serveur Python supplémentaire ni jeton
-FFBB enregistré dans GitHub n'est nécessaire. Les jetons restent côté serveur.
-Le service REST tiers existant reste disponible en secours ; ce mode est signalé
-comme potentiellement incomplet. Les données de secours sont contrôlées avec les identifiants officiels du club.
-Le navigateur n'accepte plus un calendrier externe non vérifié et ne contient pas
-les jetons de l'API mobile.
+La synchronisation côté serveur lit directement l'API officielle `api.ffbb.com`,
+en suivant la méthode de [FFBB Data Client v2.5.6](https://github.com/nickdesi/ffbb-data-client).
+Aucun serveur intermédiaire : depuis décembre 2026, `ffbb-api.desimone.fr` est privé
+et n'est plus utilisé. Les jetons publics sont relus à chaque synchronisation et ne
+sont jamais enregistrés. Après un échec, la synchronisation automatique attend 15,
+30, 60, 120 puis 360 minutes. La synchronisation manuelle reste possible à tout moment.
+
+Limite connue : la protection de la FFBB (BunnyCDN) refuse certaines adresses
+d'hébergeurs (HTTP 403, constaté depuis GitHub Actions). Dans ce cas, les données
+enregistrées sont conservées et l'import Excel reste disponible.
 
 FFBB Data Client est un projet tiers, pas un service officiel de la FFBB.
 La disponibilité et la complétude des réponses dépendent des fournisseurs ; un
 succès réseau ne garantit pas un calendrier complet. Les données déjà enregistrées
 restent conservées lors d'une indisponibilité. Cette intégration n'installe pas le
-SDK Python : elle adapte son nouveau mode d'accès au serveur TypeScript existant.
+SDK Python (licence Apache-2.0) : elle en suit le mode d'accès en TypeScript.
 
 Telegram et la génération de légendes sont facultatifs. Ne publiez aucun jeton, webhook privé, identifiant de compte ou mot de passe dans le dépôt.
 
