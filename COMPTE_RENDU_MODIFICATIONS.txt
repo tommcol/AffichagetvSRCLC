@@ -528,3 +528,10 @@ Validation restante :
   par l'API du club, une adaptation supplémentaire sera nécessaire pour le retrouver
   depuis sa poule FFBB.
 ================================================================================
+
+2026-12-27 — Panne FFBB : ffbb-api.desimone.fr est devenu privé (clé obligatoire).
+Lecture directe de api.ffbb.com, suppression des appels au serveur tiers et des clubs
+inventés par la recherche, pause progressive après échec, erreur 503 au lieu de 500.
+Essai réel depuis GitHub refusé par la FFBB (403) : à valider depuis Cloudflare.
+Retour arrière : Cloudflare > Worker > Déploiements > version précédente.
+

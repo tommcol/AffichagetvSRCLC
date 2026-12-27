@@ -1,5 +1,7 @@
 # Reprendre le projet avec une IA
 
+> **2026-12-27** : `ffbb-api.desimone.fr` est privé et n'est plus utilisé. FFBB = lecture directe de `api.ffbb.com` uniquement, pause progressive après échec. Les mentions « Desimone », « repli REST » ou « parallèle » ci-dessous sont historiques.
+
 À fournir à l'assistant IA en complément de `AGENTS.md` et du README.
 
 ## Objectif

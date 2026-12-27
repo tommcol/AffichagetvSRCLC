@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DEFAULT_CLUB_SETTINGS, DEFAULT_MATCHES, DEFAULT_RESULTS, DEFAULT_REAL_FFBB_TEAMS, DEFAULT_CLUB_MEMBERS } from '../src/data/defaultData';
-import { runScheduledFfbbSync, resolveOrganismeId } from '../worker/ffbb';
+import { runScheduledFfbbSync } from '../worker/ffbb';
+import { createFfbbDataSource } from '../src/utils/ffbbMobileApi';
 
 assert.equal(DEFAULT_CLUB_SETTINGS.codeFFBB, '');
 assert.equal(DEFAULT_CLUB_SETTINGS.city, '');
@@ -15,13 +16,14 @@ const originalFetch = globalThis.fetch;
 const calls: string[] = [];
 globalThis.fetch = (async (input: any) => {
  const url = String(input); calls.push(url);
- if (url.includes('/next-match?')) return Response.json({status:'ambiguous',club_resolu:{organisme_id:'123456'},candidates:[]});
- if (url.includes('/matches?')) return Response.json({matches:[],total:0});
- if (url.endsWith('/teams')) return Response.json({teams:[]});
- return Response.json({nom:'Club Exemple'});
+ if (url.endsWith('/items/configuration')) return Response.json({data:{key_dh:'fixture'}});
+ if (url.includes('filter%5Bcode%5D')) return Response.json({data:[{id:'123456'}]});
+ const org = url.match(/ffbbserver_organismes\/(\d+)/)?.[1];
+ if (org) return Response.json({data:{id:org,nom:'Club Exemple',engagements:[]}});
+ return Response.json({data:[]});
 }) as any;
 try {
- assert.equal(await resolveOrganismeId('CODE-FICTIF'), '123456');
+ assert.equal(await createFfbbDataSource().resolveClub('EX0099'), '123456');
  calls.length = 0;
  for (const code of ['', '123456', '654321']) {
   const data = new Map([['app-data', JSON.stringify({clubSettings:{codeFFBB:code},matches:[],results:[]})]]);
@@ -29,7 +31,7 @@ try {
   const before = calls.length;
   await runScheduledFfbbSync(env);
   if (!code) assert.equal(calls.length,before,'Unconfigured installation must not contact FFBB');
-  else assert.ok(calls.slice(before).some(url=>url.includes(`/club/${code}/matches?`)), 'Cron must use this installation’s configured club');
+  else assert.ok(calls.slice(before).some(url=>url.includes(`ffbbserver_organismes/${code}?`)), 'Cron must use this installation’s configured club');
  }
  console.log('Generic installation: empty defaults, own resources, no implicit club, two distinct clubs OK');
 } finally {globalThis.fetch = originalFetch;}

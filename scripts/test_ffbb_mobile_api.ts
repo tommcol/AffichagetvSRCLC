@@ -13,7 +13,6 @@ const row = (overrides = {}) => ({ id: 'm2', idOrganismeEquipe1: '88', idOrganis
   nomEquipe2: 'CLUB EXEMPLE - 1', date_rencontre: '2026-11-15T13:30:00', horaire: '1330',
   resultatEquipe1: null, resultatEquipe2: null, joue: false, ...overrides });
 let failPoule = false;
-let failRest = false;
 let paginated = false;
 let scored = false;
 let midnight = false;
@@ -41,10 +40,6 @@ const mock: typeof fetch = async (input, init) => {
       return Response.json({ data: pid === 'p1' ? [row({ id: 'm1', idEngagementEquipe2: 'a', date_rencontre: '2026-10-24T15:00:00' })] : [r, row({ id: 'other', idOrganismeEquipe2: '77' })] });
     }
     throw new Error('Unexpected official route');
-  }
-  if (u.hostname === 'ffbb-api.desimone.fr') {
-    if (failRest) return new Response('unavailable', { status: 503 });
-    return Response.json({ matches: [], total: 0 });
   }
   throw new Error('Unexpected network call');
 };
@@ -105,9 +100,13 @@ try {
 } finally { globalThis.fetch = original; }
 
 failPoule = true;
-const fallback = await createFfbbDataSource(mock).get('/api/v1/club/99/matches');
-assert.equal(fallback.source, 'ffbb_api_desimone');
-assert.equal(fallback.degraded, true);
-failRest = true;
-await assert.rejects(createFfbbDataSource(mock).get('/api/v1/club/99/matches'), /indisponible/);
-console.log('FFBB mobile: phase 2, ID filtering, dates, pagination, scores, token isolation and error fallback OK');
+await assert.rejects(createFfbbDataSource(mock).get('/api/v1/club/99/matches'), /incomplet/);
+failPoule = false;
+assert.ok(!calls.some(url => url.includes('desimone')), 'No third-party relay is contacted');
+// A refusal stops the synchronization: at most one retry with the second agent, then nothing.
+let refused = 0;
+const banned = createFfbbDataSource((async () => { refused++; return new Response('', { status: 403 }); }) as any);
+await assert.rejects(banned.get('/api/v1/club/99/matches'), /403/);
+await assert.rejects(banned.get('/api/v1/club/99'), /403/);
+assert.equal(refused, 2);
+console.log('FFBB mobile: phase 2, ID filtering, dates, pagination, scores, token isolation failures and refusal stop OK');
