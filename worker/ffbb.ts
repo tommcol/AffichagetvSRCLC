@@ -18,32 +18,6 @@ import { syncActiveTelegramAlertsWithFfbbResults } from './telegram';
 // FFBB — matchs et recherche
 // ============================================================
 
-export async function resolveOrganismeId(codeOrName: string): Promise<string | null> {
-  const clean = codeOrName.trim();
-  if (!clean) return null;
-  if (/^\d+$/.test(clean)) {
-    return clean;
-  }
-  try {
-    const res = await fetch(`https://ffbb.desimone.fr/api/v1/next-match?club_name=${encodeURIComponent(clean)}`, {
-      headers: { 'Accept': 'application/json' },
-    });
-    if (res.ok) {
-      const data: any = await res.json();
-      if (data.club_resolu?.organisme_id) {
-        return String(data.club_resolu.organisme_id);
-      }
-      if (data.status === 'ambiguous' && Array.isArray(data.candidates) && data.candidates.length > 0) {
-        const exact = data.candidates.find((c: any) => c.code?.toUpperCase() === clean.toUpperCase());
-        return String(exact ? exact.organisme_id : data.candidates[0].organisme_id);
-      }
-    }
-  } catch (err) {
-    console.error('[FFBB Resolver]:', err);
-  }
-  return null;
-}
-
 export function normalizeFFBBCategory(rawTeam?: string, competition?: string): {
   badgeCategory: string;
   displayName: string;
@@ -107,11 +81,11 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
     const existingRaw = await readSharedAppData(env);
     const existing = existingRaw ? JSON.parse(existingRaw) : {};
     const api = createFfbbDataSource(fetch, [...(existing.matches || []), ...(existing.results || [])]);
-    const orgId = await api.resolveClub(clubCode).catch(() => null) || await resolveOrganismeId(clubCode);
+    const orgId = await api.resolveClub(clubCode);
     if (!orgId) {
       return new Response(
         JSON.stringify({
-          success: false, source: 'ffbb_api_desimone', clubCode,
+          success: false, source: 'ffbb_mobile', clubCode,
           matches: [], results: [], totalCount: 0,
           message: `Club FFBB "${clubCode}" non trouvé sur les registres officiels. Aucune fausse donnée générée.`,
         }),
@@ -421,18 +395,18 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
         logoUrl: clubLogoUrl,
         teams: formattedTeams,
         matches: mappedMatches, results: resultsList, totalCount: mappedMatches.length + resultsList.length,
-        message: `${matchesData.source === 'ffbb_mobile' ? 'API mobile FFBB' : 'API FFBB de secours (calendrier potentiellement incomplet)'} : ${mappedMatches.length} rencontres et ${resultsList.length} résultats avec scores pour ${clubNom}.`,
+        message: `${matchesData.degraded ? 'API FFBB (calendrier partiel)' : 'API FFBB'} : ${mappedMatches.length} rencontres et ${resultsList.length} résultats avec scores pour ${clubNom}.`,
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
     );
   } catch (err: any) {
     return new Response(
       JSON.stringify({
-        success: false, source: 'ffbb_api_desimone', clubCode,
+        success: false, source: 'ffbb_mobile', clubCode,
         matches: [], results: [], totalCount: 0, error: err.message,
         message: "Erreur lors de la récupération des données FFBB officielles. Aucune fausse donnée générée.",
       }),
-      { status: 500, headers: { 'Content-Type': 'application/json' } }
+      { status: 503, headers: { 'Content-Type': 'application/json' } }
     );
   }
 }
@@ -446,82 +420,17 @@ export async function ffbbSearch(request: Request): Promise<Response> {
     });
   }
   try {
-    const desimoneRes = await fetch(`https://ffbb-api.desimone.fr/clubs?q=${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json' } }).catch(() => null);
-    if (desimoneRes && desimoneRes.ok) {
-      const desimoneData = await desimoneRes.json();
-      const items = Array.isArray(desimoneData) ? desimoneData : desimoneData.clubs || desimoneData.results || [];
-      if (items.length > 0) {
-        return new Response(
-          JSON.stringify({
-            source: 'ffbb_api_desimone',
-            clubs: items.map((h: any) => ({
-              code: h.code || h.id || h.codeOrganisme || h.clubId || 'BFC0071',
-              name: h.nom || h.libelle || h.nomOrganisme || h.name || query,
-              city: h.ville || h.commune || h.town || 'Bourgogne',
-              committee: h.comite || h.ligue || h.department || 'Comité 71',
-            })),
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-    }
-    const meiliRes = await fetch('https://meilisearch-prod.ffbb.app/multi-search', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ queries: [{ indexUid: 'organisme', q: query, limit: 10 }] }),
-    }).catch(() => null);
-    if (meiliRes && meiliRes.ok) {
-      const meiliData = await meiliRes.json();
-      const hits = meiliData?.results?.[0]?.hits || [];
-      if (hits.length > 0) {
-        return new Response(
-          JSON.stringify({
-            source: 'ffbb_meilisearch',
-            clubs: hits.map((h: any) => ({
-              code: h.code || h.id || h.codeOrganisme || 'BFC0071',
-              name: h.nom || h.libelle || h.nomOrganisme || query,
-              city: h.ville || h.commune || 'Bourgogne',
-              committee: h.comite || h.ligue || 'Comité 71',
-            })),
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-    }
-    const directusRes = await fetch(`https://api.ffbb.com/items/organisme?filter[nom][_contains]=${encodeURIComponent(query)}&limit=10`).catch(() => null);
-    if (directusRes && directusRes.ok) {
-      const dData = await directusRes.json();
-      if (dData.data && dData.data.length > 0) {
-        return new Response(
-          JSON.stringify({
-            source: 'ffbb_directus',
-            clubs: dData.data.map((h: any) => ({
-              code: h.code || h.id || 'BFC0071',
-              name: h.nom || query,
-              city: h.ville || 'Bourgogne',
-              committee: h.ligue || 'Comité FFBB',
-            })),
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
-        );
-      }
-    }
-  } catch (err) {
-    console.warn('Network search FFBB info error:', err);
+    const rows = await createFfbbDataSource(fetch).search(query);
+    return Response.json({
+      source: 'ffbb_mobile',
+      clubs: rows.map((h: any) => ({
+        code: h.code || String(h.id), name: h.nom || h.code, city: h.commune?.libelle || '', committee: 'FFBB',
+      })),
+    });
+  } catch (err: any) {
+    console.warn('[FFBB Search]:', err?.message);
+    return Response.json({ error: 'Recherche FFBB indisponible.', clubs: [] }, { status: 503 });
   }
-  const cleanCode = query.toUpperCase();
-  return new Response(
-    JSON.stringify({
-      source: 'ffbb_api_ready',
-      clubs: [{
-        code: cleanCode.startsWith('BFC') || cleanCode.length >= 6 ? cleanCode : `BFC${cleanCode}`,
-        name: query.toLowerCase().includes('basket') ? query : `Basket Club ${query}`,
-        city: 'Région Bourgogne-Franche-Comté',
-        committee: 'Comité Départemental FFBB',
-      }],
-    }),
-    { status: 200, headers: { 'Content-Type': 'application/json' } }
-  );
 }
 
 // ============================================================
@@ -537,15 +446,16 @@ export async function ffbbDebug(request: Request, env: Env): Promise<Response> {
   const hit = (obj: any) => norm(JSON.stringify(obj)).includes(norm(needle));
   const out: any = { needle };
   try {
-    const orgId = await resolveOrganismeId(code);
+    const api = createFfbbDataSource(fetch);
+    const orgId = await api.resolveClub(code);
     out.orgId = orgId;
-    const md: any = await fetch(`https://ffbb-api.desimone.fr/api/v1/club/${encodeURIComponent(String(orgId))}/matches`, { headers: { Accept: 'application/json' } }).then(r => r.json()).catch(() => null);
+    const md: any = await api.get(`/api/v1/club/${orgId}/matches`);
     const all = Array.isArray(md?.matches) ? md.matches : [];
     out.clubMatches = all.filter(hit);
     const pouleIds = Array.from(new Set(out.clubMatches.map((m: any) => m.pouleId).filter(Boolean)));
     out.poules = [];
     for (const pid of pouleIds) {
-      const p: any = await fetch(`https://ffbb-api.desimone.fr/api/v1/poule/${encodeURIComponent(String(pid))}`, { headers: { Accept: 'application/json' } }).then(r => r.json()).catch(() => null);
+      const p: any = await api.get(`/api/v1/poule/${pid}`).catch(() => null);
       out.poules.push({ pouleId: pid, rencontres: (Array.isArray(p?.rencontres) ? p.rencontres : []).filter(hit) });
     }
   } catch (e: any) {
@@ -568,10 +478,18 @@ export async function ffbbDebug(request: Request, env: Env): Promise<Response> {
 // ============================================================
 
 const syncsInProgress = new WeakSet<object>();
+const BACKOFF_KEY = 'ffbb-backoff';
+const BACKOFF_MINUTES = [15, 30, 60, 120, 360];
+async function readBackoff(env: Env): Promise<{ failures: number; until: number }> {
+  try { return JSON.parse(await env.AFFICHAGE_KV.get(BACKOFF_KEY) || '') as any; } catch { return { failures: 0, until: 0 }; }
+}
 export async function runScheduledFfbbSync(env: Env): Promise<void> {
   if (syncsInProgress.has(env.AFFICHAGE_KV)) return;
   syncsInProgress.add(env.AFFICHAGE_KV);
   const startedAt = Date.now();
+  const backoff = await readBackoff(env);
+  if (startedAt < backoff.until) { syncsInProgress.delete(env.AFFICHAGE_KV); return; }
+  let fetched = false;
   console.log('[FFBB CRON] Début de la synchronisation automatique.');
   try {
     const raw = await readSharedAppData(env);
@@ -586,6 +504,8 @@ export async function runScheduledFfbbSync(env: Env): Promise<void> {
       throw new Error(payload?.message || payload?.error || 'Réponse FFBB invalide; données conservées.');
     }
 
+    fetched = true;
+    if (backoff.failures) await env.AFFICHAGE_KV.delete?.(BACKOFF_KEY);
     const beforeSync = JSON.stringify(data);
     const scope = prepareClubSportsSync(data.clubSettings, data.matches || [], data.results || [], payload);
     data.clubSettings = scope.settings;
@@ -817,5 +737,10 @@ export async function runScheduledFfbbSync(env: Env): Promise<void> {
     console.log(`[FFBB CRON] Terminé: ${payload.matches.length} matchs FFBB, ${updatedResults} résultats mis à jour, durée ${Date.now() - startedAt} ms.`);
   } catch (error) {
     console.error('[FFBB CRON] Échec de synchronisation; données existantes conservées.', error);
+    if (!fetched) {
+      const failures = backoff.failures + 1;
+      const minutes = BACKOFF_MINUTES[Math.min(failures, BACKOFF_MINUTES.length) - 1];
+      try { await env.AFFICHAGE_KV.put(BACKOFF_KEY, JSON.stringify({ failures, until: Date.now() + minutes * 60_000 })); } catch { /* sans effet */ }
+    }
   } finally { syncsInProgress.delete(env.AFFICHAGE_KV); }
 }

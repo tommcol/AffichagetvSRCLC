@@ -11,30 +11,12 @@ export async function resolveOrganismeId(codeOrName: string): Promise<{ organism
   }
 
   try {
-    const res = await fetch(`https://ffbb.desimone.fr/api/v1/next-match?club_name=${encodeURIComponent(clean)}`, {
-      headers: { "Accept": "application/json" },
-    }).catch(() => null);
-
-    if (res && res.ok) {
-      const data = await res.json();
-      if (data.club_resolu?.organisme_id) {
-        return { organismeId: String(data.club_resolu.organisme_id), clubResolue: data.club_resolu };
-      }
-      if (data.status === "ambiguous" && Array.isArray(data.candidates) && data.candidates.length > 0) {
-        const exactCode = data.candidates.find((c: any) => c.code && c.code.toUpperCase() === clean.toUpperCase());
-        if (exactCode) return { organismeId: String(exactCode.organisme_id), clubResolue: exactCode };
-
-        const matchName = data.candidates.find((c: any) => c.nom && c.nom.toUpperCase().includes(clean.toUpperCase()));
-        if (matchName) return { organismeId: String(matchName.organisme_id), clubResolue: matchName };
-
-        return { organismeId: String(data.candidates[0].organisme_id), clubResolue: data.candidates[0] };
-      }
-    }
+    const organismeId = await createFfbbDataSource(fetch).resolveClub(clean);
+    return organismeId ? { organismeId } : null;
   } catch (err) {
-    console.error("[FFBB Resolver Error]:", err);
+    console.warn("[FFBB Resolver]:", err);
+    return null;
   }
-
-  return null;
 }
 
 // Helper to normalize team category based on competition and team string
@@ -309,7 +291,7 @@ export async function fetchOfficialClubData(clubCode: string, existingRows: any[
 
   return {
     success: true,
-    source: matchesData.source || "ffbb_api_desimone",
+    source: matchesData.source || "ffbb_mobile",
     degraded: matchesData.degraded === true,
     clubCode: cleanCode,
     organismeId: orgId,

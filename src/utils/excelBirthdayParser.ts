@@ -530,9 +530,10 @@ export async function parseExcelBirthdays(
 }> {
   const XLSX = await import('xlsx');
   return new Promise((resolve, reject) => {
-    const reader = new FileReader();
+    // Navigateur uniquement ; le type n'existe pas dans la vérification du Worker.
+    const reader = new (globalThis as any).FileReader();
 
-    reader.onload = (e) => {
+    reader.onload = (e: any) => {
       try {
         const data = new Uint8Array(e.target?.result as ArrayBuffer);
         const workbook = XLSX.read(data, { type: 'array', cellDates: true });

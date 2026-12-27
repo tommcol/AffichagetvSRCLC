@@ -11,7 +11,6 @@ for (const changes of [{status:'cancelled'},{status:'postponed'},{isScoreManual:
 let mode='valid', details=0;
 const fetcher: typeof fetch = async input => {
  const u=new URL(String(input));
- if(u.hostname==='ffbb-api.desimone.fr')return Response.json({matches:[]});
  if(u.pathname.endsWith('/configuration'))return Response.json({data:{key_dh:'fixture'}});
  if(u.pathname.endsWith('/organismes/99') || u.pathname.endsWith('/ffbbserver_organismes/99'))return Response.json({data:{id:'99',nom:'A',engagements:[{id:'e1',idPoule:'p1',numeroEquipe:1,idCompetition:{nom:'U13'}}]}});
  if(u.pathname.endsWith('/ffbbserver_rencontres'))return Response.json({data:[{id:'123',idOrganismeEquipe1:'88',idOrganismeEquipe2:'99',idEngagementEquipe2:'e1',nomEquipe1:'B',nomEquipe2:'A',date_rencontre:'2020-01-01T15:00:00',resultatEquipe1:null,resultatEquipe2:null}]});

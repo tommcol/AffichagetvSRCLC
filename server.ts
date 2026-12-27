@@ -1,3 +1,4 @@
+import { createFfbbDataSource } from "./src/utils/ffbbMobileApi";
 import { publicTvData } from './src/utils/publicTvData';
 import { prepareClubSportsSync } from './src/utils/ffbbClubScope';
 import { groupFfbbTeams } from './src/utils/ffbbTeamGrouping';
@@ -1137,178 +1138,20 @@ Restitue uniquement le texte de la légende rédigé, sans guillemets ni meta-co
   }
 });
 
-// 9. FFBB Official API Proxy & Live Data Integration (via ffbb-api.desimone.fr)
-app.get("/api/ffbb/desimone/*", async (req, res) => {
-  try {
-    const endpoint = req.params[0] || "";
-    const queryString = new URLSearchParams(req.query as Record<string, string>).toString();
-    const targetUrl = `https://ffbb-api.desimone.fr/${endpoint}${queryString ? `?${queryString}` : ""}`;
-
-    console.log(`[API FFBB DE SIMONE] Proxy vers: ${targetUrl}`);
-    const apiRes = await fetch(targetUrl, {
-      headers: {
-        "Accept": "application/json",
-        "User-Agent": "FFBB-TV-Applet/1.0",
-      },
-    }).catch(() => null);
-
-    if (apiRes && apiRes.ok) {
-      const data = await apiRes.json();
-      return res.json(data);
-    } else {
-      return res.status(apiRes?.status || 502).json({
-        error: "Erreur lors de l'appel à ffbb-api.desimone.fr",
-        status: apiRes?.status,
-      });
-    }
-  } catch (err: any) {
-    console.error("Erreur proxy ffbb-api.desimone.fr:", err);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// Direct proxies to official ffbb-api endpoints
-app.get("/api/ffbb/club/:id", async (req, res) => {
-  try {
-    const orgId = req.params.id;
-    const apiRes = await fetch(`https://ffbb-api.desimone.fr/api/v1/club/${encodeURIComponent(orgId)}`, {
-      headers: { "Accept": "application/json" },
-    });
-    if (!apiRes.ok) return res.status(apiRes.status).json({ error: "Club non trouvé" });
-    const data = await apiRes.json();
-    return res.json(data);
-  } catch (e: any) {
-    return res.status(500).json({ error: e.message });
-  }
-});
-
-app.get("/api/ffbb/club/:id/matches", async (req, res) => {
-  try {
-    const orgId = req.params.id;
-    const team = req.query.team ? `?team=${encodeURIComponent(String(req.query.team))}` : "";
-    const apiRes = await fetch(`https://ffbb-api.desimone.fr/api/v1/club/${encodeURIComponent(orgId)}/matches${team}`, {
-      headers: { "Accept": "application/json" },
-    });
-    if (!apiRes.ok) return res.status(apiRes.status).json({ error: "Matchs non trouvés", matches: [], count: 0 });
-    const data = await apiRes.json();
-    return res.json(data);
-  } catch (e: any) {
-    return res.status(500).json({ error: e.message, matches: [], count: 0 });
-  }
-});
-
-app.get("/api/ffbb/club/:id/teams", async (req, res) => {
-  try {
-    const orgId = req.params.id;
-    const apiRes = await fetch(`https://ffbb-api.desimone.fr/api/v1/club/${encodeURIComponent(orgId)}/teams`, {
-      headers: { "Accept": "application/json" },
-    });
-    if (!apiRes.ok) return res.status(apiRes.status).json({ error: "Équipes non trouvées", teams: [], count: 0 });
-    const data = await apiRes.json();
-    return res.json(data);
-  } catch (e: any) {
-    return res.status(500).json({ error: e.message, teams: [], count: 0 });
-  }
-});
-
-app.get("/api/ffbb/poule/:id/classement", async (req, res) => {
-  try {
-    const pouleId = req.params.id;
-    const apiRes = await fetch(`https://ffbb-api.desimone.fr/api/v1/poule/${encodeURIComponent(pouleId)}/classement`, {
-      headers: { "Accept": "application/json" },
-    });
-    if (!apiRes.ok) return res.status(apiRes.status).json({ error: "Classement non disponible", classement: [] });
-    const data = await apiRes.json();
-    return res.json(data);
-  } catch (e: any) {
-    return res.status(500).json({ error: e.message, classement: [] });
-  }
-});
-
-app.get("/api/ffbb/lives", async (req, res) => {
-  try {
-    const apiRes = await fetch(`https://ffbb-api.desimone.fr/api/v1/lives`, {
-      headers: { "Accept": "application/json" },
-    });
-    if (!apiRes.ok) return res.status(apiRes.status).json({ lives: [] });
-    const data = await apiRes.json();
-    return res.json(Array.isArray(data) ? data : []);
-  } catch (e: any) {
-    return res.status(500).json({ error: e.message, lives: [] });
-  }
-});
-
-// Club search (real resolution via FFBB endpoints)
+// 9. FFBB : lecture directe de l'API officielle (même adaptateur que le Worker)
 app.get("/api/ffbb/search", async (req, res) => {
   const query = String(req.query.q || "").trim();
-  if (!query) {
-    return res.status(400).json({ error: "Terme de recherche requis", clubs: [] });
-  }
-
+  if (!query) return res.status(400).json({ error: "Terme de recherche requis", clubs: [] });
   try {
-    // 1. If numeric query, check club directly
-    if (/^\d+$/.test(query)) {
-      const directClub = await fetch(`https://ffbb-api.desimone.fr/api/v1/club/${query}`, {
-        headers: { "Accept": "application/json" },
-      }).then(r => r.ok ? r.json() : null).catch(() => null);
-
-      if (directClub && directClub.nom) {
-        return res.json({
-          source: "ffbb_api_desimone",
-          clubs: [{
-            code: directClub.code || query,
-            organisme_id: directClub.id || query,
-            name: directClub.nom,
-            city: directClub.commune?.libelle || "France",
-            committee: "FFBB",
-          }],
-        });
-      }
-    }
-
-    // 2. Query next-match resolver for club/code resolution
-    const resolverRes = await fetch(`https://ffbb.desimone.fr/api/v1/next-match?club_name=${encodeURIComponent(query)}`, {
-      headers: { "Accept": "application/json" },
-    }).catch(() => null);
-
-    if (resolverRes && resolverRes.ok) {
-      const rData = await resolverRes.json();
-      if (rData.status === "ok" && rData.club_resolu) {
-        return res.json({
-          source: "ffbb_api_desimone",
-          clubs: [{
-            code: rData.club_resolu.code,
-            organisme_id: rData.club_resolu.organisme_id,
-            name: rData.club_resolu.nom,
-            city: rData.club_resolu.ville || "",
-            committee: rData.club_resolu.departement || "FFBB",
-          }],
-        });
-      }
-
-      if (rData.status === "ambiguous" && Array.isArray(rData.candidates) && rData.candidates.length > 0) {
-        return res.json({
-          source: "ffbb_api_desimone",
-          clubs: rData.candidates.map((c: any) => ({
-            code: c.code,
-            organisme_id: c.organisme_id,
-            name: c.nom,
-            city: c.ville || "",
-            committee: c.departement || "FFBB",
-          })),
-        });
-      }
-    }
-  } catch (err) {
-    console.error("[API FFBB Search Error]:", err);
+    const rows = await createFfbbDataSource(fetch).search(query);
+    res.json({ source: "ffbb_mobile", clubs: rows.map((h: any) => ({
+      code: h.code || String(h.id), organisme_id: String(h.id), name: h.nom || h.code,
+      city: h.commune?.libelle || "", committee: "FFBB",
+    })) });
+  } catch (err: any) {
+    console.error("[API FFBB Search Error]:", err.message);
+    res.status(503).json({ error: "Recherche FFBB indisponible.", clubs: [] });
   }
-
-  // Return empty if not found - NO FAKE CLUBS
-  res.json({
-    source: "ffbb_api_desimone",
-    clubs: [],
-    message: "Aucun club correspondant trouvé sur les serveurs FFBB.",
-  });
 });
 
 // Official matches retrieval: strictly real FFBB matches with real scores
@@ -1324,7 +1167,7 @@ app.get("/api/ffbb/matches", async (req, res) => {
     console.error("[API FFBB Fatal Error]:", err);
     return res.status(500).json({
       success: false,
-      source: "ffbb_api_desimone",
+      source: "ffbb_mobile",
       clubCode,
       matches: [],
       results: [],

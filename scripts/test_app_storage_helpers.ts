@@ -13,10 +13,11 @@ Object.defineProperty(globalThis, 'localStorage', {
   value: {
     getItem: (key: string) => store.get(key) ?? null,
     setItem: (key: string, value: string) => store.set(key, value),
+    removeItem: (key: string) => store.delete(key),
   },
 });
 
-store.set('club_app_data_offline_cache', JSON.stringify({ version: 3, matches: [] }));
+store.set('club_tv_data_offline_cache', JSON.stringify({ version: 3, matches: [] }));
 if (getOfflineAppData()?.version !== 3) throw new Error('offline app data cache failed');
 
 store.set('club_all_members_pool', JSON.stringify([{ name: 'Test' }]));

@@ -7,35 +7,23 @@ import { inFixtureScope } from '../src/components/Admin/FixtureScopeFilter';
 import worker from '../worker/index';
 
 const club = {id:'99',nom:'CLUB FICTIF',engagements:[{id:'e1',numeroEquipe:'1',idPoule:{id:'p1'},idCompetition:{nom:'U9 Masculin'}}]};
-let officialScore: number[] | null = null;
-let secondaryScore: number[] | null = [60,55];
-let officialFails=false, secondaryFails=false;
-let secondaryStarted=false;
+let officialScore: number[] | null = [61,55];
+let officialFails=false;
 const mock: typeof fetch = async (input) => {
  const url=new URL(String(input));
- if(url.hostname==='ffbb-api.desimone.fr'){
-  secondaryStarted=true;if(secondaryFails) return new Response('down',{status:503});
-  return Response.json({matches:[{ffbbMatchId:'100',scoreLocal:secondaryScore?.[0],scoreOpponent:secondaryScore?.[1],isHome:true,team:'WRONG CLUB',opponent:'WRONG OPPONENT'},
-   {ffbbMatchId:'101',team:'FOREIGN CLUB',scoreLocal:80,scoreOpponent:70}]});
- }
+ assert.equal(url.hostname,'api.ffbb.com');
  if(url.pathname.endsWith('/configuration')) return Response.json({data:{key_dh:'fixture-token'}});
  if(url.pathname.includes('organismes/99')) return Response.json({data:club});
  if(url.pathname.endsWith('/ffbbserver_rencontres')){
-  assert.ok(secondaryStarted,'La seconde requête démarre avant le calendrier officiel');
   if(officialFails) return new Response('down',{status:503});
-  const row={id:'100',idOrganismeEquipe1:'99',idOrganismeEquipe2:'88',idEngagementEquipe1:'e1',nomEquipe1:'CLUB FICTIF',nomEquipe2:'ADVERSAIRE',date_rencontre:'2026-11-14T15:00:00',resultatEquipe1:officialScore?.[0]??null,resultatEquipe2:officialScore?.[1]??null};
-  if(url.searchParams.has('filter[id][_in]'))return Response.json({data:[{id:'101',idOrganismeEquipe1:'77',idOrganismeEquipe2:'88'}]});
-  return Response.json({data:[row]});
+  return Response.json({data:[{id:'100',idOrganismeEquipe1:'99',idOrganismeEquipe2:'88',idEngagementEquipe1:'e1',nomEquipe1:'CLUB FICTIF',nomEquipe2:'ADVERSAIRE',date_rencontre:'2026-11-14T15:00:00',resultatEquipe1:officialScore?.[0]??null,resultatEquipe2:officialScore?.[1]??null}]});
  }
  throw new Error('Unexpected route');
 };
 const load=()=>createFfbbDataSource(mock).get('/api/v1/club/99/matches');
-let response=await load();
-assert.equal(response.matches.length,1,'Aucun match étranger importé');
-assert.equal(response.matches[0].scoreEquipe1,60);assert.equal(response.matches[0].team,'CLUB FICTIF');
-officialScore=[61,55];response=await load();assert.equal(response.matches[0].scoreEquipe1,61,'Officiel prioritaire sur un score différent');
-secondaryScore=null;response=await load();assert.equal(response.matches[0].scoreEquipe1,61);
-secondaryFails=true;response=await load();assert.equal(response.matches[0].scoreEquipe1,61);
+const response=await load();
+assert.equal(response.matches.length,1);
+assert.equal(response.matches[0].scoreEquipe1,61);assert.equal(response.matches[0].team,'CLUB FICTIF');
 officialFails=true;await assert.rejects(load());
 
 const base:any={id:'excel-demo',calendarSource:'excel',ffbbTeamId:'team-e1',category:'U9 M1',date:'2026-11-14',teamHome:'CLUB FICTIF',teamAway:'ADVERSAIRE',isHomeMatch:true,selectedForWeekend:true};
@@ -70,4 +58,4 @@ assert.equal(isClubMatchDay([bye],new Date('2026-11-14T10:00:00Z')),false);
 assert.equal(inFixtureScope(bye,'exempt'),true);assert.equal(inFixtureScope(bye,'home'),false);assert.equal(inFixtureScope(bye,'away'),false);
 let pending:Promise<unknown>|undefined;let writes=0;
 await worker.scheduled({} as any,{AFFICHAGE_KV:{get:async()=>JSON.stringify({matches:[],results:[]}),put:async()=>{writes++;}}} as any,{waitUntil:(p:Promise<unknown>)=>{pending=p;}} as any);await pending;assert.equal(writes,0);
-console.log('FFBB parallèle : priorité scores, club, dédoublonnage Excel/API, exemptions, réglages manuels, jours et filtres OK');
+console.log('FFBB : scores, club, dédoublonnage Excel/API, exemptions, réglages manuels, jours et filtres OK');
