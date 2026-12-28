@@ -3,6 +3,7 @@ import { repairLegacyCategory } from '../src/utils/ffbbCategory';
 import { prepareClubSportsSync, officialMatchIds } from '../src/utils/ffbbClubScope';
 import { groupFfbbTeams } from '../src/utils/ffbbTeamGrouping';
 import { createFfbbDataSource } from '../src/utils/ffbbMobileApi';
+import { createRenderFfbbDataSource } from './ffbbRender';
 import { prepareExcelApiHandoff } from '../src/utils/calendarImportIdentity';
 import { clubDateTimeTimestamp } from '../src/utils/clubTime';
 import { getAlertMediaCandidates } from '../src/utils/alertMedia';
@@ -73,6 +74,15 @@ export function isTeamCategoryIgnored(category: string, ignoredCategories: strin
   return ignoredCategories.some((item) => normalizeCategoryKey(item) === targetKey);
 }
 
+function ffbbSource(env: Env | undefined, existing: any = {}) {
+  const base = env?.FFBB_RENDER_BASE_URL?.trim();
+  if (base) return createRenderFfbbDataSource(base, fetch, {
+    code: existing.clubSettings?.codeFFBB,
+    id: existing.clubSettings?.ffbbDataClubId,
+  }, env?.FFBB_RENDER_API_KEY);
+  return createFfbbDataSource(fetch, [...(existing.matches || []), ...(existing.results || [])]);
+}
+
 export async function ffbbMatches(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const clubCode = (url.searchParams.get('code') || '').trim();
@@ -80,12 +90,12 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
   try {
     const existingRaw = await readSharedAppData(env);
     const existing = existingRaw ? JSON.parse(existingRaw) : {};
-    const api = createFfbbDataSource(fetch, [...(existing.matches || []), ...(existing.results || [])]);
+    const api = ffbbSource(env, existing);
     const orgId = await api.resolveClub(clubCode);
     if (!orgId) {
       return new Response(
         JSON.stringify({
-          success: false, source: 'ffbb_mobile', clubCode,
+          success: false, source: env.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile', clubCode,
           matches: [], results: [], totalCount: 0,
           message: `Club FFBB "${clubCode}" non trouvé sur les registres officiels. Aucune fausse donnée générée.`,
         }),
@@ -93,7 +103,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
       );
     }
 
-    // Adaptateur mobile v2.4.42, avec repli sur le service REST existant.
+    // Source configurée côté serveur : officielle directe ou relais REST auto-hébergé.
     const fetchApiJson = api.get;
 
     const [matchesData, clubData, teamsData] = await Promise.all([
@@ -390,7 +400,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
 
     return new Response(
       JSON.stringify({
-        success: true, source: matchesData.source || 'ffbb_api_desimone', degraded: matchesData.degraded === true, clubCode, organismeId: orgId,
+        success: true, source: matchesData.source || (env.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile'), degraded: matchesData.degraded === true, clubCode, organismeId: orgId,
         clubName: clubNom, officialClubCode: clubData?.code, foreignMatchIds, verifiedMatchIds, membershipChecked, city: clubCommune, gymnasiumDefault: defaultGym,
         logoUrl: clubLogoUrl,
         teams: formattedTeams,
@@ -402,7 +412,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
   } catch (err: any) {
     return new Response(
       JSON.stringify({
-        success: false, source: 'ffbb_mobile', clubCode,
+        success: false, source: env.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile', clubCode,
         matches: [], results: [], totalCount: 0, error: err.message,
         message: "Erreur lors de la récupération des données FFBB officielles. Aucune fausse donnée générée.",
       }),
@@ -411,7 +421,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
   }
 }
 
-export async function ffbbSearch(request: Request): Promise<Response> {
+export async function ffbbSearch(request: Request, env?: Env): Promise<Response> {
   const url = new URL(request.url);
   const query = (url.searchParams.get('q') || '').trim();
   if (!query) {
@@ -420,9 +430,10 @@ export async function ffbbSearch(request: Request): Promise<Response> {
     });
   }
   try {
-    const rows = await createFfbbDataSource(fetch).search(query);
+    const raw = env?.FFBB_RENDER_BASE_URL ? await readSharedAppData(env) : null;
+    const rows = await ffbbSource(env, raw ? JSON.parse(raw) : {}).search(query);
     return Response.json({
-      source: 'ffbb_mobile',
+      source: env?.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile',
       clubs: rows.map((h: any) => ({
         code: h.code || String(h.id), name: h.nom || h.code, city: h.commune?.libelle || '', committee: 'FFBB',
       })),
@@ -446,7 +457,8 @@ export async function ffbbDebug(request: Request, env: Env): Promise<Response> {
   const hit = (obj: any) => norm(JSON.stringify(obj)).includes(norm(needle));
   const out: any = { needle };
   try {
-    const api = createFfbbDataSource(fetch);
+    const raw = env.FFBB_RENDER_BASE_URL ? await readSharedAppData(env) : null;
+    const api = ffbbSource(env, raw ? JSON.parse(raw) : {});
     const orgId = await api.resolveClub(code);
     out.orgId = orgId;
     const md: any = await api.get(`/api/v1/club/${orgId}/matches`);
