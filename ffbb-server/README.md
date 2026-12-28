@@ -12,4 +12,9 @@ Le Dockerfile de ce dossier est destiné à un **service Render séparé**, grat
 ## Validation
 Tests de régression hors ligne : deux scénarios passent sur le correctif (et échouent sur l'upstream). Jeu fictif : poule enregistrée mais sans résultat Meilisearch, aller/retour, horaire inconnu, identifiant officiel conservé, score de secours, refus du match étranger au club, panne isolée d'une source. Le test compilera aussi pendant la construction Docker.
  
-À COMPLÉTER AVANT PRODUCTION : construire et déployer la branche en service de test Render, contrôler /health/ready puis /matches sur le club configuré, comparer avec le calendrier public, identifier les doublons potentiels et les sources vides. Ne pas modifier le service de production ni ses données avant validation. Aucun code, identifiant, URL d'installation ou secret privé n'est nécessaire dans ce dépôt.
+### Résultat Render (28 décembre 2026)
+- Build réussi sur la branche de test : patch appliqué à la révision upstream exacte, deux tests du serveur OK au build, /health/ready prêt.
+- Requête réelle de calendrier : 27 poules contrôlées ; Score'n'co renvoie des données pour 26, SportsRegions et l'archive aucune. Meilisearch répond au contrôle de santé mais la requête rencontres n'a renvoyé aucune ligne exploitable.
+- 77 rencontres, 77 identifiants distincts et 77 clés de rencontre distinctes (aucun doublon détecté sur ce contrôle), 12 heures inconnues, un score. Le cas de deux rencontres absentes reste non résolu (6/8), ce qui confirme une limite des sources disponibles et non simplement une poule oubliée.
+- Tests ciblés TypeScript : relais existant + phases vérifiées/diagnostics OK sous Node 24 ; syntaxe du module Worker vérifiée. Le lint complet, build frontend et CI restent à valider avant déploiement.
+- Service temporaire suspendu ; aucune modification de la production, aucune dépense engagée. Ne pas fusionner automatiquement : envisager l'import du calendrier officiel publié par un canal autorisé pour les matchs manquants.
