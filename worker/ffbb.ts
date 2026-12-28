@@ -205,7 +205,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
       if (normCat.badgeCategory === m.team) {
         normCat = normalizeFFBBCategory(`Équipe ${m.team_number || String(m.team || '').match(/(\d+)$/)?.[1] || '1'}`, m.competition);
       }
-      const matchId = String(m.ffbbMatchId || m.id || m.matchId || m.rencontreId || idx);
+      const matchId = String(m.ffbbMatchId || m.relayMatchId || m.id || m.matchId || m.rencontreId || idx);
       // Selon les endpoints FFBB, l'identifiant peut être exposé sous plusieurs formes.
       const candidateIds = [m.ffbbMatchId, m.id, m.matchId, m.rencontreId, m.numero, m.numeroRencontre]
         .map(normalizeMatchId).filter(Boolean);
@@ -300,7 +300,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
         ffbbClubId: orgId,
         ffbbTeamId: m.engagementId ? `team-${m.engagementId}` : undefined,
         date: dateStr,
-        time: matchTime,
+        time: matchTime || (matchesData.source === 'ffbb_render' ? (existing.matches || []).find((old: any) => old.id === `ffbb-${matchId}` && old.date === dateStr)?.time || '00:00' : ''),
         category: normCat.badgeCategory,
         competition: m.competition || 'Championnat FFBB',
         teamHome,
@@ -340,6 +340,18 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
       foreignMatchIds = proof.foreignMatchIds;
       verifiedMatchIds = [...proof.owned.keys()];
     } catch { membershipChecked = false; }
+
+    // Opt-in installation migration, evaluated only on a complete calendar of the same club.
+    // The existing client already consumes foreignMatchIds as removal IDs; include superseded
+    // official IDs here (not evidence of foreign ownership). Manual/Excel fixtures stay intact.
+    if (env.FFBB_RENDER_RESET_LEGACY === '1' && matchesData.source === 'ffbb_render'
+        && matchesData.hasCommunityIds && matchesData.completeCalendar
+        && (!existing.clubSettings?.ffbbDataClubId || String(existing.clubSettings.ffbbDataClubId) === orgId)
+        && [String(clubData?.code || '').toUpperCase(), orgId].includes(String(existing.clubSettings?.codeFFBB || '').trim().toUpperCase())
+        && ![...(existing.matches || []), ...(existing.results || [])].some((m: any) => /^ffbb-sc_/i.test(m.id))) {
+      const currentIds = new Set(officialMatchIds(mappedMatches));
+      foreignMatchIds = [...new Set([...foreignMatchIds, ...officialMatchIds([...(existing.matches || []), ...(existing.results || [])]).filter(id => !currentIds.has(id))])];
+    }
 
     mappedMatches.sort((a: any, b: any) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
     await syncActiveTelegramAlertsWithFfbbResults(env, mappedMatches);
@@ -575,7 +587,7 @@ export async function runScheduledFfbbSync(env: Env): Promise<void> {
           merged.selectedForWeekend = previous.selectedForWeekend;
           // Si la FFBB ne fournit plus d'heure pour la même date, garder la dernière heure connue
           // plutôt que de l'effacer (une heure vide ne doit jamais écraser une heure existante).
-          if (!fresh.time && previous.time && previous.date === fresh.date) merged.time = previous.time;
+          if ((!fresh.time || fresh.time === '00:00') && previous.time && previous.date === fresh.date) merged.time = previous.time;
           // Conserver les champs que l'utilisateur a explicitement modifiés dans l'interface.
           for (const field of ['date', 'time', 'gymnasium', 'opponentLogo']) {
             const manualFlag = field === 'date' ? 'isDateManual'

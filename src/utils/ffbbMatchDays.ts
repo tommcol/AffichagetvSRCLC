@@ -13,7 +13,7 @@ export function isAwaitingOfficialScore(match: any, now = new Date()): boolean {
   if (!match || match.isScoreManual || match.isManualMatch || isExemptItem(match)
     || ['cancelled', 'postponed'].includes(match.status)) return false;
   const key = String(match.ffbbMatchNumber || match.id || '');
-  if (!/^(?:ffbb[-_])?\d+$/i.test(key)) return false;
+  if (!/^(?:ffbb[-_])?(?:\d+|sc_[a-z0-9_-]+)$/i.test(key)) return false;
   const score = (v: any) => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
   if (score(match.homeScore) && score(match.awayScore)) return false;
   const start = clubDateTimeTimestamp(String(match.date || ''), String(match.time || ''));

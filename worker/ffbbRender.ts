@@ -1,10 +1,13 @@
-/** Optional server-side FFBB REST relay. Never treat community fallback IDs as official. */
+/** Optional server-side FFBB REST relay. Community IDs are internal keys, not official IDs. */
 type Row = Record<string, any>;
 type ClubHint = { code?: string; id?: string };
-const numberId = (value: unknown) => /^\d+$/.test(String(value ?? ''));
-const key = (value: unknown) => String(value ?? '').trim().toUpperCase();
-
 export function createRenderFfbbDataSource(base: string, fetcher: typeof fetch = fetch, hint: ClubHint = {}, apiKey?: string) {
+  const numberId = (value: unknown) => /^\d+$/.test(String(value ?? ''));
+  const key = (value: unknown) => String(value ?? '').trim().toUpperCase();
+  const communityId = (v: unknown) => /^sc_[a-z0-9_-]+$/i.test(String(v ?? ''));
+  // Full encoded tuple avoids hash collisions; time and scores are deliberately excluded.
+  const fallbackId = (clubId: string, m: Row) => `sc_local_${Array.from(new TextEncoder().encode(JSON.stringify([clubId, String(m.pouleId ?? ''), key(m.team), key(m.opponent), m.isHome, m.dateISO])), b => b.toString(16).padStart(2, '0')).join('')}`;
+  const score = (v: unknown) => (typeof v === 'number' || typeof v === 'string' && /^\d+$/.test(v.trim())) && Number.isSafeInteger(Number(v)) && Number(v) >= 0;
   const origin = new URL(base);
   if (origin.protocol !== 'https:' || origin.username || origin.password || origin.search || origin.hash || origin.pathname !== '/') {
     throw new Error('Adresse du relais FFBB invalide.');
@@ -72,20 +75,34 @@ export function createRenderFfbbDataSource(base: string, fetcher: typeof fetch =
     }
     const validPoules = new Set((Array.isArray(c.engagements) ? c.engagements : []).map((e: Row) => String(e.idPoule?.id ?? e.idPoule ?? '')));
     const matches = new Map<string, Row>();
+    const identities = new Map<string, string>();
+    let received = 0;
     let total = 0;
     for (let offset = 0; offset < 10000; offset += 500) {
       const data = await read(`/api/v1/club/${id}/matches?limit=500&offset=${offset}`);
       if (String(data.organisme_id) !== id || !Array.isArray(data.matches) || !Number.isSafeInteger(data.total) || data.total < 0) throw new Error('Calendrier FFBB non vérifié.');
+      if (offset && data.total !== total) throw new Error('Calendrier FFBB modifié pendant la pagination.');
       total = data.total;
+      received += data.matches.length;
       for (const m of data.matches) {
-        if (!numberId(m.ffbbMatchId) || !validPoules.has(String(m.pouleId)) || typeof m.isHome !== 'boolean'
-          || !/^\d{4}-\d{2}-\d{2}$/.test(m.dateISO || '') || !m.team || !m.opponent) continue;
-        // Only publish scores when BOTH values are valid; no synthetic match identifiers.
-        const score = (v: any) => v !== null && v !== undefined && v !== '' && Number.isInteger(Number(v)) && Number(v) >= 0;
-        const local = score(m.scoreLocal) && score(m.scoreOpponent);
-        const pair = score(m.scoreEquipe1) && score(m.scoreEquipe2);
+        if (!m || typeof m.isHome !== 'boolean' || !/^\d{4}-\d{2}-\d{2}$/.test(m.dateISO || '') || !key(m.team) || !key(m.opponent)) continue;
+        const official = numberId(m.ffbbMatchId);
+        if (official && validPoules.size && !validPoules.has(String(m.pouleId))) continue;
+        const identity = fallbackId(id, m);
+        const matchId = official || communityId(m.ffbbMatchId) ? String(m.ffbbMatchId) : identity;
+        const alias = identities.get(identity);
+        if (alias && alias !== matchId) {
+          if (!official || numberId(alias)) continue;
+          matches.delete(alias);
+        }
+        if (matches.has(matchId) && identities.get(identity) !== matchId) throw new Error('Identifiant de rencontre du relais ambigu.');
+        identities.set(identity, matchId);
+        // A valid score pair can be used without an official match ID. Do not treat 0–0 placeholders as results.
+        const played = m.joue !== false && m.joue !== 0 && m.played !== false;
+        const local = played && score(m.scoreLocal) && score(m.scoreOpponent) && (Number(m.scoreLocal) + Number(m.scoreOpponent) > 0);
+        const pair = played && score(m.scoreEquipe1) && score(m.scoreEquipe2) && (Number(m.scoreEquipe1) + Number(m.scoreEquipe2) > 0);
         const logo = (v: any) => typeof v === 'string' && /^\/api\/v1\/assets\/[\w-]+$/.test(v) ? new URL(v, origin).toString() : undefined;
-        matches.set(String(m.ffbbMatchId), { ...m, id: undefined, numero: undefined, numeroRencontre: undefined, matchId: undefined, rencontreId: undefined,
+        matches.set(matchId, { ...m, ffbbMatchId: official ? matchId : undefined, relayMatchId: official ? undefined : matchId, id: undefined, numero: undefined, numeroRencontre: undefined, matchId: undefined, rencontreId: undefined,
           scoreLocal: local ? Number(m.scoreLocal) : undefined, scoreOpponent: local ? Number(m.scoreOpponent) : undefined,
           scoreEquipe1: pair ? Number(m.scoreEquipe1) : undefined, scoreEquipe2: pair ? Number(m.scoreEquipe2) : undefined,
           resultatEquipe1: undefined, resultatEquipe2: undefined, resultat_equipe1: undefined, resultat_equipe2: undefined,
@@ -95,9 +112,9 @@ export function createRenderFfbbDataSource(base: string, fetcher: typeof fetch =
       if (offset + data.matches.length >= total) break;
       if (data.matches.length !== 500) throw new Error('Calendrier FFBB tronqué.');
     }
-    if (!matches.size) throw new Error('Le relais FFBB ne fournit aucun match avec identifiant officiel. Données existantes conservées.');
+    if (received !== total || !matches.size) throw new Error('Le relais FFBB ne fournit aucun calendrier exploitable complet. Données existantes conservées.');
     // Relay data may lag or omit competitions: never use this source for a destructive club switch.
-    return { club: c.nom, matches: [...matches.values()], total, source: 'ffbb_render', degraded: true };
+    return { club: c.nom, matches: [...matches.values()], total, source: 'ffbb_render', degraded: true, hasCommunityIds: [...matches.values()].some(m => !!m.relayMatchId), completeCalendar: matches.size === total };
   }
   async function inspectMembership(_orgId: string, _matchIds: string[]): Promise<{ foreignMatchIds: string[]; owned: Map<string, Row> }> {
     // The relay cannot prove a legacy match does NOT belong to the club.

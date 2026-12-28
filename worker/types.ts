@@ -11,6 +11,7 @@ export interface Env {
   ADMIN_PASSWORD?: string;
   FFBB_RENDER_BASE_URL?: string;
   FFBB_RENDER_API_KEY?: string;
+  FFBB_RENDER_RESET_LEGACY?: string; // Explicit one-time installation migration.
   GEMINI_API_KEY?: string;
   MISTRAL_API_KEY?: string;
   OPENAI_API_KEY?: string;
