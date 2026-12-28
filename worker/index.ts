@@ -60,7 +60,7 @@ export default {
       if (path === '/api/telegram/connect') return await telegramConnect(request, env);
       if (path === '/api/telegram/disconnect') return await telegramDisconnect(request, env);
       if (path === '/api/ffbb/matches') return await ffbbMatches(request, env);
-      if (path === '/api/ffbb/search') return await ffbbSearch(request);
+      if (path === '/api/ffbb/search') return await ffbbSearch(request, env);
       if (path === '/api/ffbb/debug') return await ffbbDebug(request, env);
       if (path === '/api/generate-caption') return await generateCaption(request, env);
       if (path === '/api/social/publish') return await socialPublish(request);
