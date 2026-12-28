@@ -1,0 +1,296 @@
+--- a/src/ffbb_data_client/server/routers/clubs.py
++++ b/src/ffbb_data_client/server/routers/clubs.py
+@@ -31,6 +31,7 @@
+ )
+ from ...helpers.normalization import parse_categorie
+ from ...helpers.poule_archive import (
++    archive_rencontres,
+     load_archived_rencontres as _load_archived_rencontres,
+ )
+ from ...helpers.scorenco_fallback import (
+@@ -43,6 +44,7 @@
+ )
+ from ...helpers.scorenco_fallback import (
+     fetch_scorenco_club_events as _fetch_scorenco_club_events,
++    fetch_scorenco_poule_rencontres,
+ )
+ from ...utils.rate_limiter import get_directus_rate_limiter
+ from ...utils.secure_logging import get_secure_logger
+@@ -578,6 +580,8 @@
+     date_max_iso: str,
+     organisme_id: int | str | None = None,
+     poule_meta_seed: dict[str, dict[str, str]] | None = None,
++    *,
++    allow_community: bool = False,
+ ) -> bool:
+     """Complète ``matches_list`` avec les rencontres officielles FFBB (SportsRegions / archive).
+ 
+@@ -624,8 +628,13 @@
+             if not isinstance(r, dict):
+                 continue
+             rid = str(r.get("id") or "")
+-            if not rid or rid.startswith("sc_"):
++            if not rid or (rid.startswith("sc_") and not allow_community):
+                 continue
++            if allow_community:
++                prefix = f"sc_{pid}_"
++                if not rid.startswith(prefix) or not rid[len(prefix):].isdigit():
++                    continue
++                rid = f"sc_{rid[len(prefix):]}"
+             dt_r = str(r.get("date_rencontre") or r.get("date") or "")
+             d_iso = dt_r[:10]
+             if not d_iso or d_iso == "1970-01-01":
+@@ -688,26 +697,33 @@
+                 r.get("salle")
+             )
+ 
+-            existing = next(
+-                (
+-                    card
+-                    for card in matches_list
+-                    if card.get("ffbbMatchId") == rid
+-                    or (
+-                        card.get("dateISO") == d_iso
+-                        and card.get("pouleId") == pid
+-                        and bool(card.get("isHome")) == is_home
+-                        and (
+-                            teams_match(str(card.get("opponent") or ""), opp_name)
+-                            or teams_match_loose(
+-                                str(card.get("opponent") or ""), opp_name
+-                            )
+-                        )
+-                    )
+-                ),
+-                None,
+-            )
++            # Match both teams, date, orientation, pool and compatible time.
++            exact_id = [card for card in matches_list if str(card.get("ffbbMatchId")) == rid]
++            candidates = [
++                card for card in matches_list
++                if card.get("dateISO") == d_iso
++                and str(card.get("pouleId")) == pid
++                and card.get("isHome") is is_home
++                and teams_match(str(card.get("team") or ""), team_label)
++                and teams_match(str(card.get("opponent") or ""), opp_name)
++                and (
++                    not horaire or horaire == "00:00"
++                    or str(card.get("time") or "") in ("", "00:00", horaire)
++                )
++            ]
++            if len(exact_id) > 1 or (not exact_id and len(candidates) > 1):
++                continue
++            existing = exact_id[0] if exact_id else (candidates[0] if candidates else None)
+             if existing is not None:
++                if rid.isdigit() and not str(existing.get("ffbbMatchId") or "").isdigit():
++                    existing["ffbbMatchId"] = rid
++                    changed = True
++                if str(existing.get("time") or "") in ("", "00:00") and horaire not in ("", "00:00"):
++                    existing["time"] = horaire
++                    changed = True
++                if not existing.get("location") and location:
++                    existing["location"] = location
++                    changed = True
+                 if not existing.get("round") and r.get("numeroJournee"):
+                     existing["round"] = str(r.get("numeroJournee"))
+                     changed = True
+@@ -1258,6 +1274,19 @@
+ 
+     matches_list: list[dict[str, Any]] = []
+     sc_events: list[dict[str, Any]] = []
++    source_checks: dict[str, Any] = {
++        "directus": "disabled", "meilisearch": "not_run",
++        "scorenco_club": "not_run", "sportsregions": {},
++        "scorenco_poules": {}, "sqlite": {},
++    }
++    def outcome(value: Any) -> dict[str, Any]:
++        # A cached or empty list is not proof of a successful upstream request.
++        if isinstance(value, Exception):
++            return {"status": "error", "rows": 0}
++        if isinstance(value, list):
++            return {"status": "data" if value else "empty_or_unavailable", "rows": len(value)}
++        return {"status": "unknown", "rows": 0}
++
+     if club_code:
+         meili_task = club_rencontres_from_meilisearch(club_code)
+         sc_task = fetch_scorenco_club_events(
+@@ -1270,6 +1299,8 @@
+         gather_res = await asyncio.gather(meili_task, sc_task, return_exceptions=True)
+         meili_res: Any = gather_res[0]
+         sc_res: Any = gather_res[1]
++        source_checks["meilisearch"] = outcome(meili_res)
++        source_checks["scorenco_club"] = outcome(sc_res)
+         if isinstance(meili_res, Exception):
+             logger.warning("Meilisearch rencontres échoué: %s", meili_res)
+         elif isinstance(meili_res, list):
+@@ -1280,26 +1311,28 @@
+         if isinstance(sc_res, list):
+             sc_events = sc_res
+     else:
+-        sc_events = await fetch_scorenco_club_events(
+-            club_name,
+-            postal_code=postal_code,
+-            date_start=sc_ds,
+-            date_end=sc_de,
+-            poule_ids=sc_poule_ids,
+-        )
++        try:
++            sc_events = await fetch_scorenco_club_events(
++                club_name, postal_code=postal_code, date_start=sc_ds,
++                date_end=sc_de, poule_ids=sc_poule_ids,
++            )
++            source_checks["scorenco_club"] = outcome(sc_events)
++        except Exception as exc:
++            source_checks["scorenco_club"] = outcome(exc)
+ 
+     if not sc_events and matches_list:
+         first_m = next((m for m in matches_list if m.get("pouleId")), None)
+         if first_m:
+-            sc_events = await fetch_scorenco_club_events(
+-                club_name,
+-                postal_code=postal_code,
+-                sample_poule_id=str(first_m.get("pouleId") or ""),
+-                sample_team_name=str(first_m.get("team") or ""),
+-                date_start=sc_ds,
+-                date_end=sc_de,
+-                poule_ids=sc_poule_ids,
+-            )
++            try:
++                sc_events = await fetch_scorenco_club_events(
++                    club_name, postal_code=postal_code,
++                    sample_poule_id=str(first_m.get("pouleId") or ""),
++                    sample_team_name=str(first_m.get("team") or ""),
++                    date_start=sc_ds, date_end=sc_de, poule_ids=sc_poule_ids,
++                )
++                source_checks["scorenco_club"] = outcome(sc_events)
++            except Exception as exc:
++                source_checks["scorenco_club"] = outcome(exc)
+ 
+     # Découvre les poules de phases ultérieures (ex. Phase 3) absentes de Meilisearch
+     # via la passerelle SportsRegions pour ne pas manquer les matchs à venir.
+@@ -1361,6 +1394,8 @@
+     active_pids = list(
+         dict.fromkeys(
+             [str(m.get("pouleId") or "") for m in matches_list if m.get("pouleId")]
++            + list(poule_meta_seed)
++            + sc_poule_ids
+             + discovered_pids
+             + [
+                 extract_poule_id_from_fede_url(
+@@ -1373,20 +1408,51 @@
+             ]
+         )
+     )
+-    active_pids = [p for p in active_pids if p]
++    active_pids = [p for p in active_pids if p.isdigit()]
++    sc_poule_rows: dict[str, list[dict[str, Any]]] = {}
+     if active_pids:
+-        sr_results = await asyncio.gather(
+-            *(fetch_sportsregions_poule_rencontres(p) for p in active_pids),
+-            return_exceptions=True,
+-        )
++        sem = asyncio.Semaphore(4)
++        comp_ids = {
++            str(e.get("poule_id") or ""): str(e.get("competition_id") or "")
++            for e in eng_teams + discovered_teams
++            if isinstance(e, dict)
++        }
++        async def collect_pool(pid: str) -> tuple[Any, Any, Any]:
++            async with sem:
++                sr, sc = await asyncio.gather(
++                    fetch_sportsregions_poule_rencontres(pid, comp_ids.get(pid, "")),
++                    fetch_scorenco_poule_rencontres(pid, comp_ids.get(pid, "")),
++                    return_exceptions=True,
++                )
++                try:
++                    archived = load_archived_rencontres(pid)
++                except Exception as exc:
++                    archived = exc
++                if isinstance(sr, list) and sr:
++                    try:
++                        archive_rencontres(pid, [
++                            row for row in sr if isinstance(row, dict)
++                            and str(row.get("id") or "").startswith("sr_")
++                        ])
++                    except Exception:
++                        logger.warning("Écriture archive poule %s impossible", pid)
++                return sr, sc, archived
++
++        results = await asyncio.gather(*(collect_pool(p) for p in active_pids))
+         poule_rows_by_pid: dict[str, list[dict[str, Any]]] = {}
+-        for active_pid, sr_res in zip(active_pids, sr_results, strict=False):
++        for active_pid, (sr_res, sc_res, archived) in zip(active_pids, results, strict=True):
++            source_checks["sportsregions"][active_pid] = outcome(sr_res)
++            source_checks["scorenco_poules"][active_pid] = outcome(sc_res)
++            source_checks["sqlite"][active_pid] = outcome(archived)
+             rows: list[dict[str, Any]] = []
+             if isinstance(sr_res, list):
+                 rows.extend(sr_res)
+-            rows.extend(load_archived_rencontres(active_pid))
++            if isinstance(archived, list):
++                rows.extend(archived)
+             if rows:
+                 poule_rows_by_pid[active_pid] = rows
++            if isinstance(sc_res, list):
++                sc_poule_rows[active_pid] = sc_res
+         _merge_official_poule_rencontres_to_club(
+             matches_list,
+             poule_rows_by_pid,
+@@ -1402,19 +1468,23 @@
+         matches_list, sc_events, club_name, club_logo_url
+     )
+ 
+-    if sc_enriched and matches_list:
++    # Score'n'co club can omit events included in the pool calendar.
++    sc_poule_enriched = _merge_official_poule_rencontres_to_club(
++        matches_list, sc_poule_rows, club_name, club_logo_url,
++        sc_ds[:10], sc_de[:10], organisme_id=organisme_id,
++        poule_meta_seed=poule_meta_seed, allow_community=True,
++    )
++    if (sc_enriched or sc_poule_enriched) and matches_list:
+         response.headers["X-FFBB-Data-Source"] = "meilisearch+scorenco"
+     elif matches_list:
+         response.headers["X-FFBB-Data-Source"] = "meilisearch-window"
+     matches_list = _filter_club_matches(matches_list, team, date_from, date_to)
+-    return _build_club_matches_response(
+-        response,
+-        organisme_id,
+-        club_name,
+-        matches_list,
+-        offset=offset,
+-        limit=limit,
++    result = _build_club_matches_response(
++        response, organisme_id, club_name, matches_list, offset=offset, limit=limit,
+     )
++    result["source_checks"] = source_checks
++    result["poules_checked"] = active_pids
++    return result
+ 
+ 
+ async def _try_directus_fastpath_matches(
+--- a/src/ffbb_data_client/helpers/meilisearch_fallback.py
++++ b/src/ffbb_data_client/helpers/meilisearch_fallback.py
+@@ -63,7 +63,7 @@
+         _SPORTSREGIONS_CACHE.popitem(last=False)
+ 
+ 
+-_SPORTSREGIONS_TTL_S = 900.0
++_SPORTSREGIONS_TTL_S = 240.0
+ _SPORTSREGIONS_STALE_RETRY_S = 300.0
+ _SPORTSREGIONS_COOLDOWN_S = 300.0
+ _SPORTSREGIONS_MAX_CONCURRENCY = 2
+--- a/src/ffbb_data_client/helpers/scorenco_fallback.py
++++ b/src/ffbb_data_client/helpers/scorenco_fallback.py
+@@ -79,11 +79,11 @@
+     }
+ )
+ 
+-_POULE_TTL_S = 900.0
++_POULE_TTL_S = 240.0
+ _POULE_STALE_RETRY_S = 300.0
+ _CLUB_ID_TTL_S = 86400.0
+ _CLUB_ID_NEG_TTL_S = 1800.0
+-_CLUB_EVENTS_TTL_S = 900.0
++_CLUB_EVENTS_TTL_S = 240.0
+ _COOLDOWN_S = 300.0
+ _MAX_CONCURRENCY = 4
+ 
