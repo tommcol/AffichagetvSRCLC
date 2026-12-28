@@ -1,3 +1,5 @@
+> **2026-12-28 — Relais FFBB auto-hébergé (branche de travail)** : Worker utilise le relais REST si la variable privée d'installation `FFBB_RENDER_BASE_URL` est définie. Clé facultative `FFBB_RENDER_API_KEY` à configurer comme secret côté serveur. Si non configuré, lecture directe inchangée. Identité du club vérifiée via son identifiant sauvegardé et son code; calendriers relayés traités en mode partiel, identifiants communautaires non officiels exclus; aucune suppression ou changement de club sur données dégradées. Tests ciblés locaux réussis; vérifications CI et mise en service à confirmer. Prochaine action : activer le mode Directus du relais et vérifier les scores et identifiants officiels avant activation de la synchronisation.
+
 # SRC TV — contexte compact (25/11/2026)
 
 > **2026-12-27** : `ffbb-api.desimone.fr` est privé et n'est plus utilisé. FFBB = lecture directe de `api.ffbb.com` uniquement, pause progressive après échec. Les mentions « Desimone », « repli REST » ou « parallèle » ci-dessous sont historiques.
