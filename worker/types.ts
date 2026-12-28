@@ -9,6 +9,8 @@ export interface Env {
   APP_DATA_INSTANCE_NAME?: string;
   TELEGRAM_SECRET_SUFFIX?: string;
   ADMIN_PASSWORD?: string;
+  FFBB_RENDER_BASE_URL?: string;
+  FFBB_RENDER_API_KEY?: string;
   GEMINI_API_KEY?: string;
   MISTRAL_API_KEY?: string;
   OPENAI_API_KEY?: string;
