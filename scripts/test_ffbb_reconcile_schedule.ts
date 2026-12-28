@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { reconcileFfbbFixtures } from '../src/utils/ffbbReconcile';
+import { prepareClubSportsSync } from '../src/utils/ffbbClubScope';
+import { mergeMatchItems } from '../src/utils/ffbbMergeUtils';
+import { shouldPollFfbb } from '../src/utils/ffbbMatchDays';
+import type { MatchItem } from '../src/types';
+const base: MatchItem = { id: 'ffbb-sc_10', ffbbClubId: '42', date:'2027-01-09', time:'00:00', category:'U13 F1', competition:'D3', teamHome:'Club À', teamAway:'Club B-2', isHomeMatch:true, ourClubName:'Club À', gymnasium:'Gym', city:'Ville', status:'upcoming', pouleId:'91' };
+const old = { ...base, category:'Les grandes', rawFfbbCategory:'U13 F1', selectedForWeekend:false, isGymnasiumManual:true, gymnasium:'Notre gymnase' };
+const official = { ...base, id:'ffbb-123', ffbbMatchNumber:'FFBB-123', time:'15:30', teamHome:'CLUB A', teamAway:'Club B - 2', homeScore:42, awayScore:37, result:'win' as const, status:'finished' as const };
+let r = reconcileFfbbFixtures([old], [], [official], [official], '42');
+assert.equal(r.matches.length, 1);
+assert.equal(r.matches[0].id, old.id);
+assert.equal(r.matches[0].ffbbMatchNumber, 'FFBB-123');
+assert.equal(r.matches[0].time, '15:30');
+assert.equal(r.matches[0].category, old.category);
+assert.equal(r.matches[0].selectedForWeekend, false);
+assert.equal(r.matches[0].gymnasium, old.gymnasium);
+assert.equal(r.results[0].homeScore, 42);
+assert.deepEqual(r.supersededKeys, ['sc_10']);
+// Simulate current production browser: remove replaced alias then merge new payload.
+const scope = prepareClubSportsSync({codeFFBB:'ABC',ffbbDataClubId:'42'} as any,[old],[],{organismeId:'42',foreignMatchIds:r.supersededKeys});
+assert.equal(mergeMatchItems(scope.matches,r.matches).length,1);
+const saved = r.matches[0];
+// Subsequent official and fallback updates both retain the same ID and official number.
+r = reconcileFfbbFixtures([saved], [], [official], [official], '42');
+assert.equal(r.matches[0].id, old.id);
+assert.deepEqual(r.supersededKeys, []);
+r = reconcileFfbbFixtures([saved], [], [base], [], '42');
+assert.equal(r.matches[0].ffbbMatchNumber,'FFBB-123');
+assert.equal(r.matches[0].time,'15:30');
+assert.equal(r.matches[0].homeScore,42);
+assert.equal(r.results.length,1);
+const manual = {...old,isScoreManual:true,homeScore:55,awayScore:20,result:'win' as const};
+r = reconcileFfbbFixtures([manual], [], [official], [official], '42');
+assert.equal(r.matches[0].homeScore,55);
+for (const variant of [{date:'2027-01-16'}, {isHomeMatch:false}, {teamAway:'Club B-3'}, {pouleId:'92'}, {category:'U15 F1'}]) {
+  const unrelated = {...official,...variant};
+  r = reconcileFfbbFixtures([old], [], [unrelated], [], '42');
+  assert.equal(r.matches[0].id, unrelated.id);
+  assert.deepEqual(r.supersededKeys, []);
+}
+r = reconcileFfbbFixtures([old,{...old,id:'ffbb-sc_20'}], [], [official], [], '42');
+assert.deepEqual(r.supersededKeys, [], 'ambiguous fixture: no destructive merge');
+r = reconcileFfbbFixtures([{...old,ffbbClubId:'99'}], [], [official], [], '42');
+assert.deepEqual(r.supersededKeys, []);
+r = reconcileFfbbFixtures([old], [], [{...official,id:'ffbb-123',time:'14:00'}, {...official,id:'ffbb-456',ffbbMatchNumber:'FFBB-456',time:'16:00'}], [], '42');
+assert.deepEqual(r.supersededKeys, [], 'one old fixture cannot claim two different official IDs');
+// Winter time in Paris: 13:00 local = 12:00 UTC.
+const saturday = {...base,time:'13:00'};
+const sunday = {...base,date:'2027-01-10',time:'10:00'};
+const at = (matches: MatchItem[], date: string) => shouldPollFfbb(matches,new Date(date));
+assert.equal(at([saturday],'2027-01-09T11:54:59Z'),false);
+assert.equal(at([saturday],'2027-01-09T11:55:00Z'),true);
+assert.equal(at([saturday],'2027-01-09T22:59:59Z'),true);
+assert.equal(at([saturday],'2027-01-09T23:00:00Z'),false);
+assert.equal(at([saturday,sunday],'2027-01-10T08:55:00Z'),true);
+assert.equal(at([{...saturday,date:'2027-01-11'}],'2027-01-11T13:00:00Z'),false);
+assert.equal(at([base],'2027-01-09T12:00:00Z'),false);
+assert.equal(at([{...saturday,status:'postponed'} as any],'2027-01-09T12:00:00Z'),false);
+console.log('FFBB identity upgrade, ambiguous fixtures and weekend polling: OK');

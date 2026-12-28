@@ -21,5 +21,13 @@ export function isAwaitingOfficialScore(match: any, now = new Date()): boolean {
 }
 
 export function shouldPollFfbb(matches: any[], now = new Date()): boolean {
-  return isClubMatchDay(matches, now) || matches.some(m => isAwaitingOfficialScore(m, now));
+  const day = clubCalendarDate(now);
+  if (day.getDay() !== 0 && day.getDay() !== 6) return false;
+  const date = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, '0')}-${String(day.getDate()).padStart(2, '0')}`;
+  const starts = matches.filter(m => m && m.date === date && !isExemptItem(m)
+      && !['cancelled', 'postponed'].includes(m.status) && m.time !== '00:00')
+    .map(m => clubDateTimeTimestamp(date, String(m.time || '')))
+    .filter((t): t is number => t !== null);
+  // An unknown kickoff does not start the polling window at midnight.
+  return starts.length > 0 && now.getTime() >= Math.min(...starts) - 5 * 60 * 1000;
 }

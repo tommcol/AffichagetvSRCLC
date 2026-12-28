@@ -1,3 +1,4 @@
+import { reconcileFfbbFixtures } from '../src/utils/ffbbReconcile';
 import { knownExemptionTeams } from '../src/utils/knownExemption';
 import { repairLegacyCategory } from '../src/utils/ffbbCategory';
 import { prepareClubSportsSync, officialMatchIds } from '../src/utils/ffbbClubScope';
@@ -185,8 +186,8 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
       }
     }
 
-    const mappedMatches: any[] = [];
-    const resultsList: any[] = [];
+    let mappedMatches: any[] = [];
+    let resultsList: any[] = [];
 
     for (let idx = 0; idx < rawMatches.length; idx++) {
       const m = rawMatches[idx];
@@ -341,16 +342,18 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
       verifiedMatchIds = [...proof.owned.keys()];
     } catch { membershipChecked = false; }
 
-    // Opt-in installation migration, evaluated only on a complete calendar of the same club.
-    // The existing client already consumes foreignMatchIds as removal IDs; include superseded
-    // official IDs here (not evidence of foreign ownership). Manual/Excel fixtures stay intact.
-    if (env.FFBB_RENDER_RESET_LEGACY === '1' && matchesData.source === 'ffbb_render'
-        && matchesData.hasCommunityIds && matchesData.completeCalendar
-        && (!existing.clubSettings?.ffbbDataClubId || String(existing.clubSettings.ffbbDataClubId) === orgId)
-        && [String(clubData?.code || '').toUpperCase(), orgId].includes(String(existing.clubSettings?.codeFFBB || '').trim().toUpperCase())
-        && ![...(existing.matches || []), ...(existing.results || [])].some((m: any) => /^ffbb-sc_/i.test(m.id))) {
-      const currentIds = new Set(officialMatchIds(mappedMatches));
-      foreignMatchIds = [...new Set([...foreignMatchIds, ...officialMatchIds([...(existing.matches || []), ...(existing.results || [])]).filter(id => !currentIds.has(id))])];
+    let ffbbAliases: Record<string, string> = {};
+    const sameClub = existing.clubSettings?.ffbbDataClubId
+      ? String(existing.clubSettings.ffbbDataClubId) === orgId
+      : [String(clubData?.code || '').toUpperCase(), orgId].includes(String(existing.clubSettings?.codeFFBB || '').trim().toUpperCase());
+    if (sameClub) {
+      const reconciled = reconcileFfbbFixtures(existing.matches || [], existing.results || [], mappedMatches,
+        resultsList, orgId, existing.clubSettings?.customTeamNames || {});
+      mappedMatches = reconciled.matches;
+      resultsList = reconciled.results;
+      ffbbAliases = reconciled.aliases;
+      // Compatibility with already deployed browser: remove only the replaced key, not the stable ID.
+      foreignMatchIds = [...new Set([...foreignMatchIds, ...reconciled.supersededKeys])];
     }
 
     mappedMatches.sort((a: any, b: any) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
@@ -413,7 +416,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
     return new Response(
       JSON.stringify({
         success: true, source: matchesData.source || (env.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile'), degraded: matchesData.degraded === true, clubCode, organismeId: orgId,
-        clubName: clubNom, officialClubCode: clubData?.code, foreignMatchIds, verifiedMatchIds, membershipChecked, city: clubCommune, gymnasiumDefault: defaultGym,
+        clubName: clubNom, officialClubCode: clubData?.code, foreignMatchIds, ffbbAliases, verifiedMatchIds, membershipChecked, city: clubCommune, gymnasiumDefault: defaultGym,
         logoUrl: clubLogoUrl,
         teams: formattedTeams,
         matches: mappedMatches, results: resultsList, totalCount: mappedMatches.length + resultsList.length,
@@ -531,7 +534,12 @@ export async function runScheduledFfbbSync(env: Env): Promise<void> {
     fetched = true;
     if (backoff.failures) await env.AFFICHAGE_KV.delete?.(BACKOFF_KEY);
     const beforeSync = JSON.stringify(data);
-    const scope = prepareClubSportsSync(data.clubSettings, data.matches || [], data.results || [], payload);
+    const rekey = (rows: any[]) => rows.map(row => {
+      const key = String(row.ffbbMatchNumber || row.id || '').trim().replace(/^(?:ffbb[-_])+/i, '').toLowerCase();
+      const official = payload.ffbbAliases?.[key];
+      return official ? { ...row, ffbbMatchNumber: official } : row;
+    });
+    const scope = prepareClubSportsSync(data.clubSettings, rekey(data.matches || []), rekey(data.results || []), payload);
     data.clubSettings = scope.settings;
     data.ffbbTeams = groupFfbbTeams(payload.teams || [], scope.changedClub ? [] : data.ffbbTeams || [], scope.settings.customTeamNames || {});
     // Team checkboxes control TV visibility; keep all official sports data.

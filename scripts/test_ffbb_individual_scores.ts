@@ -3,7 +3,7 @@ import { isAwaitingOfficialScore, shouldPollFfbb } from '../src/utils/ffbbMatchD
 import { createFfbbDataSource } from '../src/utils/ffbbMobileApi';
 const now = new Date('2026-11-15T10:00:00Z');
 const m = { id:'ffbb-123',date:'2026-11-14',time:'15:00',teamHome:'A',teamAway:'B',status:'finished' };
-assert.equal(shouldPollFfbb([m],now),true,'Retry the next day, even marked finished');
+assert.equal(shouldPollFfbb([m],now),false,'No automatic polling on a day without a scheduled match');
 assert.equal(isAwaitingOfficialScore({...m,homeScore:0,awayScore:24},now),false);
 for (const changes of [{status:'cancelled'},{status:'postponed'},{isScoreManual:true},{teamAway:'Exempt'},{time:''},{id:'excel-123'},{date:'2026-11-16'}]) {
  assert.equal(isAwaitingOfficialScore({...m,...changes},now),false,JSON.stringify(changes));
@@ -27,4 +27,4 @@ const before=details;
 await createFfbbDataSource(fetcher,[{id:'ffbb-123',homeScore:26,awayScore:42}]).get('/api/v1/club/99/matches');
 assert.equal(details,before,'Stop individual calls after stored score');
 for (const next of ['failure','partial','foreign']) {mode=next;r=await load();assert.equal(r.matches[0].scoreEquipe1,undefined,next);}
-console.log('Individual FFBB scores: stale list, next-day retry, identity, complete pair, failures and exclusions OK');
+console.log('Individual FFBB scores: stale list, manual/weekend policy, identity, complete pair, failures and exclusions OK');

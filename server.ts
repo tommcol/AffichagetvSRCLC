@@ -1281,8 +1281,8 @@ async function runBackgroundFFBBSync(force = false) {
   }
 }
 
-// Background cron/interval: run every 3 minutes
-if (process.env.APP_DEMO !== '1') setInterval(() => void runBackgroundFFBBSync(), 180000);
+// Background cron/interval: run every 5 minutes
+if (process.env.APP_DEMO !== '1') setInterval(() => void runBackgroundFFBBSync(), 300000);
 // Initial run 5 seconds after server startup
 if (process.env.APP_DEMO !== '1') setTimeout(() => void runBackgroundFFBBSync(), 5000);
 
