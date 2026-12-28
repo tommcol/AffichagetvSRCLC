@@ -74,12 +74,12 @@ export function isTeamCategoryIgnored(category: string, ignoredCategories: strin
   return ignoredCategories.some((item) => normalizeCategoryKey(item) === targetKey);
 }
 
-function ffbbSource(env: Env, existing: any = {}) {
-  const base = env.FFBB_RENDER_BASE_URL?.trim();
+function ffbbSource(env: Env | undefined, existing: any = {}) {
+  const base = env?.FFBB_RENDER_BASE_URL?.trim();
   if (base) return createRenderFfbbDataSource(base, fetch, {
     code: existing.clubSettings?.codeFFBB,
     id: existing.clubSettings?.ffbbDataClubId,
-  }, env.FFBB_RENDER_API_KEY);
+  }, env?.FFBB_RENDER_API_KEY);
   return createFfbbDataSource(fetch, [...(existing.matches || []), ...(existing.results || [])]);
 }
 
@@ -421,7 +421,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
   }
 }
 
-export async function ffbbSearch(request: Request, env: Env): Promise<Response> {
+export async function ffbbSearch(request: Request, env?: Env): Promise<Response> {
   const url = new URL(request.url);
   const query = (url.searchParams.get('q') || '').trim();
   if (!query) {
@@ -430,10 +430,10 @@ export async function ffbbSearch(request: Request, env: Env): Promise<Response> 
     });
   }
   try {
-    const raw = env.FFBB_RENDER_BASE_URL ? await readSharedAppData(env) : null;
+    const raw = env?.FFBB_RENDER_BASE_URL ? await readSharedAppData(env) : null;
     const rows = await ffbbSource(env, raw ? JSON.parse(raw) : {}).search(query);
     return Response.json({
-      source: env.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile',
+      source: env?.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile',
       clubs: rows.map((h: any) => ({
         code: h.code || String(h.id), name: h.nom || h.code, city: h.commune?.libelle || '', committee: 'FFBB',
       })),
