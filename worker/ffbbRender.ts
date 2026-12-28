@@ -14,7 +14,7 @@ export function createRenderFfbbDataSource(base: string, fetcher: typeof fetch =
     if (!cache.has(path)) cache.set(path, (async () => {
       const response = await fetcher(new URL(path, origin).toString(), {
         headers: { Accept: 'application/json', ...(apiKey ? { 'X-API-Key': apiKey } : {}) },
-        redirect: 'error', signal: AbortSignal.timeout(85000),
+        redirect: 'manual', signal: AbortSignal.timeout(85000),
       });
       if (!response.ok) throw new Error(`Relais FFBB indisponible (HTTP ${response.status}).`);
       if (!response.headers.get('content-type')?.includes('application/json')) throw new Error('Relais FFBB en démarrage ou réponse non JSON. Réessayer plus tard.');
