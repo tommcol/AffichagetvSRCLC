@@ -413,14 +413,20 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
       return rank(a.name) - rank(b.name);
     });
 
+    // Diagnostic from the same relay request; do not make a second synchronization.
+    const checks = matchesData.sourceChecks;
+    const countData = (value: any) => Object.values(value && typeof value === 'object' ? value : {})
+      .filter((entry: any) => entry?.status === 'data').length;
+    const sourceSummary = checks ? ` Sources avec données (cache possible) : Meilisearch ${checks.meilisearch?.status === 'data' ? 'oui' : 'non confirmé'}, SportsRegions ${countData(checks.sportsregions)} poule(s), Score'n'co ${countData(checks.scorenco_poules)} poule(s)${checks.scorenco_club?.status === 'data' ? ' + club' : ''}, archives ${countData(checks.sqlite)} poule(s). Directus désactivé.` : '';
     return new Response(
       JSON.stringify({
         success: true, source: matchesData.source || (env.FFBB_RENDER_BASE_URL ? 'ffbb_render' : 'ffbb_mobile'), degraded: matchesData.degraded === true, clubCode, organismeId: orgId,
         clubName: clubNom, officialClubCode: clubData?.code, foreignMatchIds, ffbbAliases, verifiedMatchIds, membershipChecked, city: clubCommune, gymnasiumDefault: defaultGym,
         logoUrl: clubLogoUrl,
         teams: formattedTeams,
+        sourceChecks: checks, poulesChecked: matchesData.poulesChecked,
         matches: mappedMatches, results: resultsList, totalCount: mappedMatches.length + resultsList.length,
-        message: `${matchesData.degraded ? 'API FFBB (calendrier partiel)' : 'API FFBB'} : ${mappedMatches.length} rencontres et ${resultsList.length} résultats avec scores pour ${clubNom}.`,
+        message: `${matchesData.degraded ? 'API FFBB (calendrier partiel)' : 'API FFBB'} : ${mappedMatches.length} rencontres et ${resultsList.length} résultats avec scores pour ${clubNom}.${sourceSummary}`,
       }),
       { status: 200, headers: { 'Content-Type': 'application/json' } }
     );

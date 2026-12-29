@@ -74,20 +74,35 @@ export function createRenderFfbbDataSource(base: string, fetcher: typeof fetch =
       return data;
     }
     const validPoules = new Set((Array.isArray(c.engagements) ? c.engagements : []).map((e: Row) => String(e.idPoule?.id ?? e.idPoule ?? '')));
+    // The verified teams endpoint can include phases not yet present in the club record.
+    let additionalPoules: Promise<Set<string>> | undefined;
+    function discoverPoules() {
+      return additionalPoules ??= read(`/api/v1/club/${id}/teams`).then(data => {
+        if (String(data.organisme_id) !== id || !Array.isArray(data.teams)) return new Set<string>();
+        return new Set<string>(data.teams.map((team: Row) => String(team.poule_id ?? '')).filter(numberId));
+      }).catch(() => new Set<string>());
+    }
     const matches = new Map<string, Row>();
     const identities = new Map<string, string>();
     let received = 0;
     let total = 0;
+    let sourceChecks: Row | undefined;
+    let poulesChecked: string[] | undefined;
     for (let offset = 0; offset < 10000; offset += 500) {
       const data = await read(`/api/v1/club/${id}/matches?limit=500&offset=${offset}`);
       if (String(data.organisme_id) !== id || !Array.isArray(data.matches) || !Number.isSafeInteger(data.total) || data.total < 0) throw new Error('Calendrier FFBB non vérifié.');
       if (offset && data.total !== total) throw new Error('Calendrier FFBB modifié pendant la pagination.');
       total = data.total;
+      if (!offset) {
+        if (data.source_checks && typeof data.source_checks === 'object' && !Array.isArray(data.source_checks)) sourceChecks = data.source_checks;
+        if (Array.isArray(data.poules_checked)) poulesChecked = [...new Set<string>(data.poules_checked.map(String).filter(numberId))];
+      }
       received += data.matches.length;
       for (const m of data.matches) {
         if (!m || typeof m.isHome !== 'boolean' || !/^\d{4}-\d{2}-\d{2}$/.test(m.dateISO || '') || !key(m.team) || !key(m.opponent)) continue;
         const official = numberId(m.ffbbMatchId);
-        if (official && validPoules.size && !validPoules.has(String(m.pouleId))) continue;
+        if (official && validPoules.size && !validPoules.has(String(m.pouleId)) &&
+            !(await discoverPoules()).has(String(m.pouleId))) continue;
         const identity = fallbackId(id, m);
         const matchId = official || communityId(m.ffbbMatchId) ? String(m.ffbbMatchId) : identity;
         const alias = identities.get(identity);
@@ -114,7 +129,7 @@ export function createRenderFfbbDataSource(base: string, fetcher: typeof fetch =
     }
     if (received !== total || !matches.size) throw new Error('Le relais FFBB ne fournit aucun calendrier exploitable complet. Données existantes conservées.');
     // Relay data may lag or omit competitions: never use this source for a destructive club switch.
-    return { club: c.nom, matches: [...matches.values()], total, source: 'ffbb_render', degraded: true, hasCommunityIds: [...matches.values()].some(m => !!m.relayMatchId), completeCalendar: matches.size === total };
+    return { club: c.nom, matches: [...matches.values()], total, source: 'ffbb_render', degraded: true, hasCommunityIds: [...matches.values()].some(m => !!m.relayMatchId), completeCalendar: matches.size === total, sourceChecks, poulesChecked };
   }
   async function inspectMembership(_orgId: string, _matchIds: string[]): Promise<{ foreignMatchIds: string[]; owned: Map<string, Row> }> {
     // The relay cannot prove a legacy match does NOT belong to the club.
