@@ -32,12 +32,14 @@ export interface GenerateSocialCaptionsParams {
   formatMatchDate?: (dateStr?: string, timeStr?: string) => string;
 }
 
-export function isExemptItem(item?: { teamAway?: string; teamHome?: string; category?: string } | null): boolean {
+export function isExemptItem(item?: { time?: string; teamAway?: string; teamHome?: string; category?: string } | null): boolean {
   if (!item) return false;
   const away = (item.teamAway || '').toLowerCase();
   const home = (item.teamHome || '').toLowerCase();
   const cat = (item.category || '').toLowerCase();
-  return away.includes('exempt') || home.includes('exempt') || cat.includes('exempt');
+  return /^0?0[:h]00(?::00)?$/i.test(item.time || '')
+    || [away, home, cat].some(value => /^(bye|repos|sans match)$/.test(value.trim()))
+    || away.includes('exempt') || home.includes('exempt') || cat.includes('exempt');
 }
 
 function defaultFormatPosterMatchDate(dateStr?: string, timeStr?: string): string {

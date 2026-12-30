@@ -301,7 +301,7 @@ export async function ffbbMatches(request: Request, env: Env): Promise<Response>
         ffbbClubId: orgId,
         ffbbTeamId: m.engagementId ? `team-${m.engagementId}` : undefined,
         date: dateStr,
-        time: matchTime || (matchesData.source === 'ffbb_render' ? (existing.matches || []).find((old: any) => old.id === `ffbb-${matchId}` && old.date === dateStr)?.time || '00:00' : ''),
+        time: matchTime || (/^0?0[:h]00(?::00)?$/i.test(String(m.time || m.heure || m.horaire || '')) ? '00:00' : '') || (matchesData.source === 'ffbb_render' ? (existing.matches || []).find((old: any) => old.id === `ffbb-${matchId}` && old.date === dateStr)?.time || '00:00' : ''),
         category: normCat.badgeCategory,
         competition: m.competition || 'Championnat FFBB',
         teamHome,
@@ -595,7 +595,7 @@ export async function runScheduledFfbbSync(env: Env): Promise<void> {
           merged.selectedForWeekend = previous.selectedForWeekend;
           // Si la FFBB ne fournit plus d'heure pour la même date, garder la dernière heure connue
           // plutôt que de l'effacer (une heure vide ne doit jamais écraser une heure existante).
-          if ((!fresh.time || fresh.time === '00:00') && previous.time && previous.date === fresh.date) merged.time = previous.time;
+          if (!fresh.time && previous.time && previous.date === fresh.date) merged.time = previous.time;
           // Conserver les champs que l'utilisateur a explicitement modifiés dans l'interface.
           for (const field of ['date', 'time', 'gymnasium', 'opponentLogo']) {
             const manualFlag = field === 'date' ? 'isDateManual'

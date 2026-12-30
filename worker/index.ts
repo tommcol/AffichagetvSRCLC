@@ -1,5 +1,6 @@
 import { isAdmin } from './auth';
-import { readSharedAppData } from './appDataCoordinator';
+import { compactFixtures } from '../src/utils/fixtureDay';
+import { readSharedAppData, commitSharedAppData } from './appDataCoordinator';
 import { shouldPollFfbb } from '../src/utils/ffbbMatchDays';
 export { AppDataCoordinator } from './appDataCoordinator';
 // ============================================================
@@ -23,6 +24,18 @@ export default {
       const raw = await readSharedAppData(env);
       if (!raw) return;
       const data = JSON.parse(raw);
+      const club = data.clubSettings?.ffbbDataClubId;
+      if (club && Array.isArray(data.matches) && Array.isArray(data.results)) {
+        const matches = compactFixtures(data.matches, club, data.clubSettings.customTeamNames);
+        const results = compactFixtures(data.results, club, data.clubSettings.customTeamNames);
+        if (matches.some((m,i) => m !== data.matches[i]) || results.some((m,i) => m !== data.results[i])
+            || matches.length !== data.matches.length || results.length !== data.results.length) {
+          const version = data.version || 0;
+          if (!await commitSharedAppData(env, { ...data, matches, results, version: version + 1 }, version)) return;
+          data.matches = matches;
+          data.results = results;
+        }
+      }
       if (shouldPollFfbb([...(data.matches || []), ...(data.results || [])])) await runScheduledFfbbSync(env);
     })());
   },

@@ -1,3 +1,4 @@
+import { compactFixtures, markBye, officialNumber as number, teamDay } from './fixtureDay';
 import type { MatchItem } from '../types';
 import { mergeMatchItems } from './ffbbMergeUtils';
 
@@ -6,9 +7,8 @@ export function reconcileFfbbFixtures(
   storedMatches: MatchItem[], storedResults: MatchItem[], incoming: MatchItem[],
   incomingResults: MatchItem[], clubId: string, customNames: Record<string, string> = {},
 ) {
-  const clean = (v: unknown) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  incoming = compactFixtures(incoming, clubId, customNames);
   const key = (v: unknown) => String(v ?? '').trim().replace(/^(?:ffbb[-_])+/i, '').toLowerCase();
-  const number = (m: MatchItem) => { const n = key(m.ffbbMatchNumber || m.id); return /^\d+$/.test(n) ? n : ''; };
   const safe = (m: MatchItem) => m && !m.isManualMatch && m.calendarSource !== 'excel'
     && (!m.ffbbClubId || m.ffbbClubId === clubId) && /^ffbb-/i.test(m.id);
   const knownTime = (m: MatchItem) => /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(m.time || '') && m.time !== '00:00' ? m.time : '';
@@ -26,12 +26,7 @@ export function reconcileFfbbFixtures(
   const olds = [...old.values()];
   const sameFixture = (a: MatchItem, b: MatchItem) => {
     if (number(a) && number(b) && number(a) !== number(b)) return false;
-    const ca = clean(a.rawFfbbCategory || a.category), cb = clean(b.rawFfbbCategory || b.category);
-    return a.date === b.date && typeof a.isHomeMatch === 'boolean' && a.isHomeMatch === b.isHomeMatch
-      && !!ca && (ca === cb || !!a.ffbbTeamId && a.ffbbTeamId === b.ffbbTeamId)
-      && !!clean(a.teamHome) && clean(a.teamHome) === clean(b.teamHome)
-      && !!clean(a.teamAway) && clean(a.teamAway) === clean(b.teamAway)
-      && (!a.pouleId || !b.pouleId || String(a.pouleId) === String(b.pouleId));
+    return !!teamDay(a, clubId) && teamDay(a, clubId) === teamDay(b, clubId);
   };
   const choose = (m: MatchItem, pool: MatchItem[]) => {
     const exact = pool.filter(p => (number(m) && number(p) === number(m)) || (p.id === m.id && (!number(m) || !number(p) || number(m) === number(p))));
@@ -50,7 +45,13 @@ export function reconcileFfbbFixtures(
     const official = number(fresh) || number(previous);
     // Preserve the internal ID even when the official number becomes available.
     const updated = { ...fresh, id: previous.id, ffbbMatchNumber: official ? 'FFBB-' + official : undefined };
-    if (!knownTime(fresh) && knownTime(previous) && previous.date === fresh.date) updated.time = previous.time;
+    if (!fresh.time && knownTime(previous) && previous.date === fresh.date) updated.time = previous.time;
+    if (number(previous) && !number(fresh) && (knownTime(previous) || !knownTime(fresh))) {
+      updated.teamHome = previous.teamHome;
+      updated.teamAway = previous.teamAway;
+      updated.isHomeMatch = previous.isHomeMatch;
+      if (knownTime(previous)) updated.time = previous.time;
+    }
     const oldKey = key(previous.ffbbMatchNumber || previous.id);
     const newKey = key(updated.ffbbMatchNumber || updated.id);
     if (oldKey !== newKey && official) aliases[oldKey] = updated.ffbbMatchNumber!;
@@ -59,7 +60,7 @@ export function reconcileFfbbFixtures(
     const aligned = { ...previous, ffbbMatchNumber: updated.ffbbMatchNumber };
     const merged = { ...previous, ...mergeMatchItems([aligned], [updated], customNames)[0] };
     preserve.set(fresh.id, merged);
-    return merged;
+    return markBye(merged);
   });
   const resultIds = new Set(incomingResults.map(m => m.id));
   const results = output.filter((m, i) => resultIds.has(incoming[i].id) || scored(m)

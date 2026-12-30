@@ -33,7 +33,7 @@ assert.equal(r.results.length,1);
 const manual = {...old,isScoreManual:true,homeScore:55,awayScore:20,result:'win' as const};
 r = reconcileFfbbFixtures([manual], [], [official], [official], '42');
 assert.equal(r.matches[0].homeScore,55);
-for (const variant of [{date:'2027-01-16'}, {isHomeMatch:false}, {teamAway:'Club B-3'}, {pouleId:'92'}, {category:'U15 F1'}]) {
+for (const variant of [{date:'2027-01-16'}, {category:'U15 F1'}]) {
   const unrelated = {...official,...variant};
   r = reconcileFfbbFixtures([old], [], [unrelated], [], '42');
   assert.equal(r.matches[0].id, unrelated.id);
@@ -58,3 +58,29 @@ assert.equal(at([{...saturday,date:'2027-01-11'}],'2027-01-11T13:00:00Z'),false)
 assert.equal(at([base],'2027-01-09T12:00:00Z'),false);
 assert.equal(at([{...saturday,status:'postponed'} as any],'2027-01-09T12:00:00Z'),false);
 console.log('FFBB identity upgrade, ambiguous fixtures and weekend polling: OK');
+
+import { compactFixtures } from '../src/utils/fixtureDay';
+import { isExemptItem } from '../src/utils/socialCaptionGenerator';
+const second = {...base, id:'ffbb-sc_22', category:'U13 F2'};
+const relay = {...base, teamAway:'CTC Club B - 3', time:'20:30', pouleId:'92'};
+const both = compactFixtures([relay, official, second], '42');
+assert.equal(both.length,2);
+assert.equal(both[0].id,official.id);
+assert.equal(both[0].time,official.time);
+assert.equal(both[1].id,second.id);
+assert.deepEqual(compactFixtures(both,'42'),both);
+assert.equal(compactFixtures([manual,official],'42')[0].homeScore,55);
+assert.equal(compactFixtures([official,{...official,id:'ffbb-456',ffbbMatchNumber:'FFBB-456'}],'42').length,2);
+assert.equal(reconcileFfbbFixtures([relay],[],[official],[],'42').matches[0].id,relay.id);
+assert.equal(reconcileFfbbFixtures([official],[],[relay],[],'42').matches[0].time,official.time);
+assert.equal(reconcileFfbbFixtures([],[],[official,relay],[],'42').matches.length,1);
+assert.equal(reconcileFfbbFixtures([],[],[relay],[],'42').matches[0].id,relay.id);
+assert.ok(isExemptItem(base));
+assert.ok(isExemptItem({teamHome:'Repos'}));
+assert.ok(isExemptItem({teamAway:'BYE'}));
+const midnight = compactFixtures([base],'42')[0];
+assert.ok(midnight.teamAway.includes('Exempt'));
+assert.ok(!isExemptItem(reconcileFfbbFixtures([midnight],[],[official],[],'42').matches[0]));
+const officialBye = {...official,time:'00:00',homeScore:undefined,awayScore:undefined};
+assert.ok(isExemptItem(reconcileFfbbFixtures([relay],[],[officialBye],[],'42').matches[0]));
+assert.ok(!isExemptItem(reconcileFfbbFixtures([officialBye],[],[relay],[],'42').matches[0]));
